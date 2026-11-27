@@ -128,7 +128,9 @@ export class RealtimeHub {
       ws.on('message', (raw) => {
         try {
           const msg = JSON.parse(raw.toString()) as WsBotInboundMessage;
-          void this.handleBotMessage(msg);
+          this.handleBotMessage(msg).catch((err) => {
+            console.error('[RealtimeHub] Error handling bot message:', err);
+          });
         } catch (err) {
           console.error('[RealtimeHub] Invalid bot WS payload:', err);
         }
@@ -139,7 +141,9 @@ export class RealtimeHub {
           this.botSocket = null;
           this.botConnectedAt = null;
           for (const guildId of this.botGuildIds) {
-            void this.broadcastGuildState(guildId);
+            this.broadcastGuildState(guildId).catch((err) => {
+              console.error('[RealtimeHub] Error broadcasting offline state:', err);
+            });
           }
         }
       });
