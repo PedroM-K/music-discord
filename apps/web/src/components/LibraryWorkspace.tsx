@@ -2,12 +2,15 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  CheckSquare,
   ChevronDown,
   ChevronUp,
   Clock,
+  Copy,
   Disc3,
   Edit3,
   FileText,
+  GripVertical,
   HardDrive,
   Heart,
   Infinity as InfinityIcon,
@@ -86,6 +89,10 @@ function isPlayableTrack(track: LibraryTrack): boolean {
   );
 }
 
+type DragPayload =
+  | { kind: 'library'; id: string; trackId: string; startMs: number | null; endMs: number | null }
+  | { kind: 'playlist'; id: string; trackId: string; startMs: number | null; endMs: number | null };
+
 export function LibraryWorkspace({
   guildId,
   state,
@@ -114,6 +121,15 @@ export function LibraryWorkspace({
   const [sourceFilter, setSourceFilter] = useState('all');
   const [kindFilter, setKindFilter] = useState<'all' | 'stored_file' | 'external_reference'>('all');
 
+  // Drag & Drop states
+  const [dragPayload, setDragPayload] = useState<DragPayload | null>(null);
+  const [dragOverRowId, setDragOverRowId] = useState<string | null>(null);
+  const [dragOverPlaylistId, setDragOverPlaylistId] = useState<string | null>(null);
+
+  // Multi-select states
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+
   // Playlist creation & editing
   const [showCreatePlaylist, setShowCreatePlaylist] = useState(false);
   const [newPlaylistName, setNewPlaylistName] = useState('');
@@ -130,8 +146,20 @@ export function LibraryWorkspace({
   const [editingMeta, setEditingMeta] = useState<LibraryTrack | null>(null);
   const [metaTitle, setMetaTitle] = useState('');
   const [metaArtist, setMetaArtist] = useState('');
-  const [playlistTargetTrack, setPlaylistTargetTrack] = useState<LibraryTrack | null>(null);
-  const [selectedPlaylistModalId, setSelectedPlaylistModalId] = useState('');
+
+  // Copy / Move to Playlist modal (supports single track, playlist track, or batch selection!)
+  const [transferModal, setTransferModal] = useState<{
+    title: string;
+    items: Array<{
+      trackId: string;
+      sourcePtId?: string;
+      startMs: number | null;
+      endMs: number | null;
+    }>;
+    sourcePlaylistId?: string;
+  } | null>(null);
+  const [targetPlaylistIds, setTargetPlaylistIds] = useState<Set<string>>(new Set());
+  const [transferMode, setTransferMode] = useState<'copy' | 'move'>('copy');
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -147,19 +175,20 @@ export function LibraryWorkspace({
       if (libRes.tracks[0] && !addTrackId) {
         setAddTrackId(libRes.tracks[0].id);
       }
-      if (plRes.playlists[0] && !selectedPlaylistModalId) {
-        setSelectedPlaylistModalId(plRes.playlists[0].id);
-      }
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erro ao carregar biblioteca.', true);
     } finally {
       setLoading(false);
     }
-  }, [guildId, search, sourceFilter, onNotify, addTrackId, selectedPlaylistModalId]);
+  }, [guildId, search, sourceFilter, onNotify, addTrackId]);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    setSelectedIds(new Set());
+  }, [activeCollection]);
 
   useEffect(() => {
     if (activeCollection === 'history') {
@@ -231,6 +260,12 @@ export function LibraryWorkspace({
     return true;
   });
 
+  const canReorderLibrary =
+    activeCollection === 'all' &&
+    !search.trim() &&
+    sourceFilter === 'all' &&
+    kindFilter === 'all';
+
   const selectedPlaylist = activeCollection.startsWith('playlist:')
     ? (playlists.find((p) => `playlist:${p.id}` === activeCollection) ?? null)
     : null;
@@ -275,16 +310,165 @@ export function LibraryWorkspace({
     }
   }
 
-  async function movePlaylistTrack(playlist: Playlist, index: number, delta: -1 | 1) {
+  async function commitLibraryOrder(orderedIds: string[]) {
+    // Optimistic reorder in UI
+    const byId = new Map(tracks.map((t) => [t.id, t]));
+    const nextTracks = orderedIds
+      .map((id) => byId.get(id))
+      .filter((t): t is LibraryTrack => Boolean(t));
+    setTracks(nextTracks);
+    try {
+      const res = await api.reorderLibraryTracks(guildId, orderedIds);
+      setTracks(res.tracks);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erro ao reordenar biblioteca.', true);
+      void loadData();
+    }
+  }
+
+  function handleDropOnLibraryRow(targetId: string) {
+    setDragOverRowId(null);
+    if (!dragPayload || dragPayload.kind !== 'library' || dragPayload.id === targetId) {
+      setDragPayload(null);
+      return;
+    }
+    if (!canReorderLibrary) {
+      setDragPayload(null);
+      onNotify('Limpe os filtros de busca para reordenar todas as músicas.', true);
+      return;
+    }
+    const ids = tracks.map((t) => t.id);
+    const fromIdx = ids.indexOf(dragPayload.id);
+    const toIdx = ids.indexOf(targetId);
+    if (fromIdx === -1 || toIdx === -1) return;
+    ids.splice(fromIdx, 1);
+    ids.splice(toIdx, 0, dragPayload.id);
+    setDragPayload(null);
+    void commitLibraryOrder(ids);
+  }
+
+  function moveLibraryTrackStep(index: number, delta: -1 | 1) {
+    const target = index + delta;
+    if (target < 0 || target >= tracks.length) return;
+    const ids = tracks.map((t) => t.id);
+    [ids[index], ids[target]] = [ids[target], ids[index]];
+    void commitLibraryOrder(ids);
+  }
+
+  async function commitPlaylistOrder(playlist: Playlist, orderedIds: string[]) {
+    const byId = new Map(playlist.tracks.map((pt) => [pt.id, pt]));
+    const optimistic = orderedIds
+      .map((id) => byId.get(id))
+      .filter((pt): pt is PlaylistTrack => Boolean(pt));
+    setPlaylists((prev) =>
+      prev.map((p) => (p.id === playlist.id ? { ...p, tracks: optimistic } : p))
+    );
+    try {
+      const res = await api.reorderPlaylistTracks(guildId, playlist.id, orderedIds);
+      setPlaylists((prev) => prev.map((p) => (p.id === playlist.id ? res.playlist : p)));
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erro ao reordenar playlist.', true);
+      void loadData();
+    }
+  }
+
+  function handleDropOnPlaylistRow(playlist: Playlist, targetPtId: string) {
+    setDragOverRowId(null);
+    if (!dragPayload || dragPayload.kind !== 'playlist' || dragPayload.id === targetPtId) {
+      setDragPayload(null);
+      return;
+    }
+    const ids = playlist.tracks.map((pt) => pt.id);
+    const fromIdx = ids.indexOf(dragPayload.id);
+    const toIdx = ids.indexOf(targetPtId);
+    if (fromIdx === -1 || toIdx === -1) return;
+    ids.splice(fromIdx, 1);
+    ids.splice(toIdx, 0, dragPayload.id);
+    setDragPayload(null);
+    void commitPlaylistOrder(playlist, ids);
+  }
+
+  function movePlaylistTrack(playlist: Playlist, index: number, delta: -1 | 1) {
     const target = index + delta;
     if (target < 0 || target >= playlist.tracks.length) return;
     const ids = playlist.tracks.map((t) => t.id);
     [ids[index], ids[target]] = [ids[target], ids[index]];
+    void commitPlaylistOrder(playlist, ids);
+  }
+
+  async function handleDropTrackOntoPlaylistPill(targetPlaylistId: string) {
+    setDragOverPlaylistId(null);
+    if (!dragPayload) return;
+    const payload = dragPayload;
+    setDragPayload(null);
+
+    if (selectedPlaylist?.id === targetPlaylistId && payload.kind === 'playlist') {
+      return;
+    }
     try {
-      const res = await api.reorderPlaylistTracks(guildId, playlist.id, ids);
-      setPlaylists((prev) => prev.map((p) => (p.id === playlist.id ? res.playlist : p)));
+      const res = await api.addPlaylistTracksBatch(guildId, targetPlaylistId, [
+        {
+          trackId: payload.trackId,
+          startMs: payload.startMs,
+          endMs: payload.endMs,
+        },
+      ]);
+      setPlaylists((prev) =>
+        prev.map((p) => (p.id === targetPlaylistId ? res.playlist : p))
+      );
+      onNotify(`Música copiada para "${res.playlist.name}".`);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Erro ao reordenar playlist.', true);
+      onNotify(err instanceof Error ? err.message : 'Erro ao copiar para playlist.', true);
+    }
+  }
+
+  function toggleSelection(id: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function openTransferModal(config: NonNullable<typeof transferModal>) {
+    const availableTargets = playlists.filter((p) => p.id !== config.sourcePlaylistId);
+    setTransferModal(config);
+    setTransferMode('copy');
+    setTargetPlaylistIds(
+      new Set(availableTargets[0] ? [availableTargets[0].id] : [])
+    );
+  }
+
+  async function executeTransfer(e: React.FormEvent) {
+    e.preventDefault();
+    if (!transferModal || targetPlaylistIds.size === 0) return;
+    try {
+      const batchItems = transferModal.items.map((i) => ({
+        trackId: i.trackId,
+        startMs: i.startMs,
+        endMs: i.endMs,
+      }));
+      for (const destId of targetPlaylistIds) {
+        await api.addPlaylistTracksBatch(guildId, destId, batchItems);
+      }
+      if (transferMode === 'move' && transferModal.sourcePlaylistId) {
+        for (const item of transferModal.items) {
+          if (item.sourcePtId) {
+            await api.removePlaylistTrack(guildId, transferModal.sourcePlaylistId, item.sourcePtId);
+          }
+        }
+      }
+      onNotify(
+        transferMode === 'move'
+          ? `${transferModal.items.length} música(s) movida(s) para ${targetPlaylistIds.size} playlist(s).`
+          : `${transferModal.items.length} música(s) copiada(s) para ${targetPlaylistIds.size} playlist(s).`
+      );
+      setTransferModal(null);
+      setSelectedIds(new Set());
+      void loadData();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Falha ao copiar/mover músicas.', true);
     }
   }
 
@@ -772,9 +956,9 @@ export function LibraryWorkspace({
         )}
       </div>
 
-      {/* 3. BIBLIOTECA MUSICAL + PLAYLISTS INTEGRADAS */}
+      {/* 3. BIBLIOTECA MUSICAL + PLAYLISTS INTEGRADAS (COM DRAG-AND-DROP LIVRE) */}
       <div className="space-y-4">
-        {/* Collections / Playlists Strip */}
+        {/* Collections / Playlists Strip (também aceita soltar músicas para copiar) */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -823,10 +1007,26 @@ export function LibraryWorkspace({
                   setActiveCollection(`playlist:${p.id}`);
                   setRenamingPlaylist(false);
                 }}
+                onDragOver={(e) => {
+                  if (dragPayload) {
+                    e.preventDefault();
+                    setDragOverPlaylistId(p.id);
+                  }
+                }}
+                onDragLeave={() => {
+                  if (dragOverPlaylistId === p.id) setDragOverPlaylistId(null);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  void handleDropTrackOntoPlaylistPill(p.id);
+                }}
+                title="Clique para abrir ou arraste uma música até aqui para copiar para esta playlist"
                 className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
-                  activeCollection === `playlist:${p.id}`
-                    ? 'border-blue-600 bg-blue-600/20 text-blue-200'
-                    : 'border-zinc-800 bg-[#13151a] text-zinc-300 hover:bg-zinc-800'
+                  dragOverPlaylistId === p.id
+                    ? 'border-emerald-500 bg-emerald-950/50 text-emerald-200 ring-1 ring-emerald-500'
+                    : activeCollection === `playlist:${p.id}`
+                      ? 'border-blue-600 bg-blue-600/20 text-blue-200'
+                      : 'border-zinc-800 bg-[#13151a] text-zinc-300 hover:bg-zinc-800'
                 }`}
               >
                 <ListMusic className="h-3.5 w-3.5 text-zinc-400" />
@@ -844,14 +1044,33 @@ export function LibraryWorkspace({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={onGoAddMusic}
-            className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-500"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Adicionar Música
-          </button>
+          <div className="flex items-center gap-2">
+            {activeCollection !== 'history' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectionMode((v) => !v);
+                  setSelectedIds(new Set());
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
+                  selectionMode
+                    ? 'border-blue-600 bg-blue-600/20 text-blue-200'
+                    : 'border-zinc-700 bg-[#13151a] text-zinc-300 hover:bg-zinc-800'
+                }`}
+              >
+                <CheckSquare className="h-3.5 w-3.5" />
+                Selecionar
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onGoAddMusic}
+              className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-500"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Adicionar Música
+            </button>
+          </div>
         </div>
 
         {/* Inline New Playlist Form */}
@@ -883,6 +1102,118 @@ export function LibraryWorkspace({
               Cancelar
             </button>
           </form>
+        )}
+
+        {/* Batch Action Bar when selectionMode is active */}
+        {selectionMode && activeCollection !== 'history' && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-900/60 bg-blue-950/20 px-4 py-2.5 text-xs">
+            <div className="flex items-center gap-3">
+              <span className="font-medium text-blue-200">
+                {selectedIds.size} selecionada(s)
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const allRowIds = selectedPlaylist
+                    ? selectedPlaylist.tracks.map((pt) => pt.id)
+                    : filteredTracks.map((t) => t.id);
+                  setSelectedIds(new Set(allRowIds));
+                }}
+                className="text-blue-400 hover:text-blue-300"
+              >
+                Selecionar todas
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedIds(new Set())}
+                className="text-zinc-400 hover:text-zinc-200"
+              >
+                Limpar
+              </button>
+            </div>
+
+            {selectedIds.size > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const chosenIds = selectedPlaylist
+                      ? selectedPlaylist.tracks
+                          .filter((pt) => selectedIds.has(pt.id))
+                          .map((pt) => pt.track.id)
+                      : filteredTracks
+                          .filter((t) => selectedIds.has(t.id) && isPlayableTrack(t))
+                          .map((t) => t.id);
+                    if (chosenIds.length === 0) {
+                      onNotify('Nenhuma faixa selecionada é reproduzível.', true);
+                      return;
+                    }
+                    const res = await api.playLibraryTracks(guildId, { trackIds: chosenIds });
+                    onStateChange(res.state);
+                    onNotify(`Reproduzindo ${res.enqueuedCount} música(s) selecionada(s).`);
+                  }}
+                  className="inline-flex items-center gap-1 rounded bg-blue-600 px-2.5 py-1 font-medium text-white hover:bg-blue-500"
+                >
+                  <Play className="h-3 w-3 fill-current" />
+                  Tocar selecionadas
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const items = selectedPlaylist
+                      ? selectedPlaylist.tracks
+                          .filter((pt) => selectedIds.has(pt.id))
+                          .map((pt) => ({
+                            trackId: pt.track.id,
+                            sourcePtId: pt.id,
+                            startMs: pt.startMs,
+                            endMs: pt.endMs,
+                          }))
+                      : filteredTracks
+                          .filter((t) => selectedIds.has(t.id))
+                          .map((t) => ({
+                            trackId: t.id,
+                            startMs: t.defaultStartMs,
+                            endMs: t.defaultEndMs,
+                          }));
+                    openTransferModal({
+                      title: `${items.length} música(s) selecionada(s)`,
+                      items,
+                      sourcePlaylistId: selectedPlaylist?.id,
+                    });
+                  }}
+                  className="inline-flex items-center gap-1 rounded border border-zinc-700 bg-[#0c0d10] px-2.5 py-1 text-zinc-200 hover:bg-zinc-800"
+                >
+                  <Copy className="h-3 w-3" />
+                  {selectedPlaylist ? 'Copiar / Mover para playlist' : 'Adicionar à playlist'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (selectedPlaylist) {
+                      for (const ptId of selectedIds) {
+                        await api.removePlaylistTrack(guildId, selectedPlaylist.id, ptId);
+                      }
+                      onNotify('Faixas removidas desta playlist.');
+                    } else {
+                      for (const tid of selectedIds) {
+                        await api.deleteLibraryTrack(guildId, tid);
+                      }
+                      onNotify('Músicas excluídas da biblioteca.');
+                    }
+                    setSelectedIds(new Set());
+                    void loadData();
+                  }}
+                  className="inline-flex items-center gap-1 rounded border border-red-900/60 bg-red-950/30 px-2.5 py-1 text-red-300 hover:bg-red-950/60"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  {selectedPlaylist ? 'Remover da playlist' : 'Excluir'}
+                </button>
+              </div>
+            )}
+          </div>
         )}
 
         {/* VIEW A: Todas as músicas / Favoritas */}
@@ -948,6 +1279,12 @@ export function LibraryWorkspace({
               </div>
             </div>
 
+            {canReorderLibrary && tracks.length > 1 && (
+              <p className="text-[11px] text-zinc-500">
+                Dica: arraste pelo ícone à esquerda para reordenar livremente ou solte uma música em cima de qualquer playlist acima para copiá-la.
+              </p>
+            )}
+
             {loading ? (
               <div className="rounded-lg border border-zinc-800 bg-[#13151a] p-8 text-center text-sm text-zinc-500">
                 Carregando biblioteca...
@@ -970,17 +1307,61 @@ export function LibraryWorkspace({
               </div>
             ) : (
               <div className="divide-y divide-zinc-800/80 rounded-lg border border-zinc-800 bg-[#13151a]">
-                {filteredTracks.map((item) => {
+                {filteredTracks.map((item, idx) => {
                   const isPlayingNow = state.currentTrack?.trackId === item.id;
                   const canPlay = isPlayableTrack(item);
+                  const isDragOver = dragOverRowId === item.id;
                   return (
                     <div
                       key={item.id}
+                      draggable
+                      onDragStart={() =>
+                        setDragPayload({
+                          kind: 'library',
+                          id: item.id,
+                          trackId: item.id,
+                          startMs: item.defaultStartMs,
+                          endMs: item.defaultEndMs,
+                        })
+                      }
+                      onDragEnd={() => {
+                        setDragPayload(null);
+                        setDragOverRowId(null);
+                      }}
+                      onDragOver={(e) => {
+                        if (dragPayload?.kind === 'library' && canReorderLibrary) {
+                          e.preventDefault();
+                          setDragOverRowId(item.id);
+                        }
+                      }}
+                      onDragLeave={() => {
+                        if (dragOverRowId === item.id) setDragOverRowId(null);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        handleDropOnLibraryRow(item.id);
+                      }}
                       className={`flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between transition-colors ${
-                        isPlayingNow ? 'bg-blue-950/20' : 'hover:bg-zinc-900/40'
-                      }`}
+                        isDragOver ? 'border-t-2 border-t-blue-500 bg-blue-950/10' : ''
+                      } ${isPlayingNow ? 'bg-blue-950/20' : 'hover:bg-zinc-900/40'}`}
                     >
-                      <div className="flex min-w-0 items-center gap-3.5">
+                      <div className="flex min-w-0 items-center gap-3">
+                        {selectionMode && (
+                          <input
+                            type="checkbox"
+                            checked={selectedIds.has(item.id)}
+                            onChange={() => toggleSelection(item.id)}
+                            className="h-4 w-4 accent-blue-500 cursor-pointer"
+                          />
+                        )}
+
+                        <span
+                          className="cursor-grab text-zinc-600 hover:text-zinc-300"
+                          title="Arraste para reordenar ou soltar em uma playlist"
+                        >
+                          <GripVertical className="h-4 w-4" />
+                        </span>
+
                         {canPlay ? (
                           <button
                             type="button"
@@ -1059,7 +1440,30 @@ export function LibraryWorkspace({
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {canReorderLibrary && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => moveLibraryTrackStep(idx, -1)}
+                              className="rounded border border-zinc-800 p-1.5 text-zinc-400 hover:bg-zinc-800 disabled:opacity-30"
+                              title="Mover para cima"
+                            >
+                              <ArrowUp className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === tracks.length - 1}
+                              onClick={() => moveLibraryTrackStep(idx, 1)}
+                              className="rounded border border-zinc-800 p-1.5 text-zinc-400 hover:bg-zinc-800 disabled:opacity-30"
+                              title="Mover para baixo"
+                            >
+                              <ArrowDown className="h-3.5 w-3.5" />
+                            </button>
+                          </>
+                        )}
+
                         <button
                           type="button"
                           onClick={async () => {
@@ -1107,9 +1511,20 @@ export function LibraryWorkspace({
 
                         <button
                           type="button"
-                          onClick={() => setPlaylistTargetTrack(item)}
+                          onClick={() =>
+                            openTransferModal({
+                              title: item.title,
+                              items: [
+                                {
+                                  trackId: item.id,
+                                  startMs: item.defaultStartMs,
+                                  endMs: item.defaultEndMs,
+                                },
+                              ],
+                            })
+                          }
                           className="rounded border border-zinc-700 bg-[#0c0d10] p-1.5 text-zinc-300 hover:bg-zinc-800"
-                          title="Adicionar à playlist"
+                          title="Adicionar à(s) playlist(s)"
                         >
                           <ListPlus className="h-3.5 w-3.5" />
                         </button>
@@ -1207,7 +1622,7 @@ export function LibraryWorkspace({
                     </div>
                   )}
                   <p className="mt-0.5 text-xs text-zinc-400">
-                    {selectedPlaylist.tracks.length} faixa(s) nesta playlist
+                    {selectedPlaylist.tracks.length} faixa(s) • Arraste para reordenar ou copie para outra playlist
                   </p>
                 </div>
 
@@ -1289,6 +1704,25 @@ export function LibraryWorkspace({
                   <button
                     type="button"
                     onClick={async () => {
+                      try {
+                        const res = await api.duplicatePlaylist(guildId, selectedPlaylist.id);
+                        setActiveCollection(`playlist:${res.playlist.id}`);
+                        onNotify(`Playlist "${res.playlist.name}" criada com as mesmas faixas.`);
+                        void loadData();
+                      } catch (err) {
+                        onNotify(err instanceof Error ? err.message : 'Erro ao duplicar.', true);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded border border-zinc-700 bg-[#0c0d10] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800"
+                    title="Criar uma cópia completa desta playlist"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    Duplicar
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={async () => {
                       await api.deletePlaylist(guildId, selectedPlaylist.id);
                       setActiveCollection('all');
                       onNotify(`Playlist "${selectedPlaylist.name}" excluída.`);
@@ -1349,99 +1783,172 @@ export function LibraryWorkspace({
                   Esta playlist ainda não possui faixas.
                 </div>
               ) : (
-                selectedPlaylist.tracks.map((pt, idx) => (
-                  <div
-                    key={pt.id}
-                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-zinc-900/40"
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          try {
-                            const res = await api.playLibraryTracks(guildId, {
-                              trackIds: selectedPlaylist.tracks.map((x) => x.track.id),
-                              startTrackId: pt.track.id,
-                              shuffle: selectedPlaylist.shuffle,
-                            });
-                            onStateChange(res.state);
-                            onNotify(`Reproduzindo "${pt.track.title}".`);
-                          } catch (err) {
-                            onNotify(err instanceof Error ? err.message : 'Erro ao tocar.', true);
-                          }
-                        }}
-                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-zinc-700 bg-[#0c0d10] text-zinc-200 hover:border-blue-500 hover:bg-blue-600 hover:text-white"
-                        title="Tocar a partir desta faixa"
-                      >
-                        <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
-                      </button>
-                      <span className="w-5 font-mono text-xs text-zinc-500">{idx + 1}</span>
-                      <div className="min-w-0">
-                        <div className="truncate text-sm font-medium text-zinc-100">
-                          {pt.track.title}
-                        </div>
-                        <div className="truncate text-xs text-zinc-400">
-                          {pt.track.artist} •{' '}
-                          {pt.track.durationMs ? formatTimestamp(pt.track.durationMs) : '--:--'}
+                selectedPlaylist.tracks.map((pt, idx) => {
+                  const isDragOver = dragOverRowId === pt.id;
+                  return (
+                    <div
+                      key={pt.id}
+                      draggable
+                      onDragStart={() =>
+                        setDragPayload({
+                          kind: 'playlist',
+                          id: pt.id,
+                          trackId: pt.track.id,
+                          startMs: pt.startMs,
+                          endMs: pt.endMs,
+                        })
+                      }
+                      onDragEnd={() => {
+                        setDragPayload(null);
+                        setDragOverRowId(null);
+                      }}
+                      onDragOver={(e) => {
+                        if (dragPayload?.kind === 'playlist') {
+                          e.preventDefault();
+                          setDragOverRowId(pt.id);
+                        }
+                      }}
+                      onDragLeave={() => {
+                        if (dragOverRowId === pt.id) setDragOverRowId(null);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        handleDropOnPlaylistRow(selectedPlaylist, pt.id);
+                      }}
+                      className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition-colors ${
+                        isDragOver ? 'border-t-2 border-t-blue-500 bg-blue-950/10' : 'hover:bg-zinc-900/40'
+                      }`}
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        {selectionMode && (
+                          <input
+                            type="checkbox"
+                            checked={selectedIds.has(pt.id)}
+                            onChange={() => toggleSelection(pt.id)}
+                            className="h-4 w-4 accent-blue-500 cursor-pointer"
+                          />
+                        )}
+
+                        <span
+                          className="cursor-grab text-zinc-600 hover:text-zinc-300"
+                          title="Arraste para reordenar ou soltar em outra playlist"
+                        >
+                          <GripVertical className="h-4 w-4" />
+                        </span>
+
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const res = await api.playLibraryTracks(guildId, {
+                                trackIds: selectedPlaylist.tracks.map((x) => x.track.id),
+                                startTrackId: pt.track.id,
+                                shuffle: selectedPlaylist.shuffle,
+                              });
+                              onStateChange(res.state);
+                              onNotify(`Reproduzindo "${pt.track.title}".`);
+                            } catch (err) {
+                              onNotify(err instanceof Error ? err.message : 'Erro ao tocar.', true);
+                            }
+                          }}
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-zinc-700 bg-[#0c0d10] text-zinc-200 hover:border-blue-500 hover:bg-blue-600 hover:text-white"
+                          title="Tocar a partir desta faixa"
+                        >
+                          <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
+                        </button>
+                        <span className="w-5 font-mono text-xs text-zinc-500">{idx + 1}</span>
+                        <div className="min-w-0">
+                          <div className="truncate text-sm font-medium text-zinc-100">
+                            {pt.track.title}
+                          </div>
+                          <div className="truncate text-xs text-zinc-400">
+                            {pt.track.artist} •{' '}
+                            {pt.track.durationMs ? formatTimestamp(pt.track.durationMs) : '--:--'}
+                          </div>
                         </div>
                       </div>
-                    </div>
 
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setEditingClipPt({ playlistId: selectedPlaylist.id, pt })
-                        }
-                        className={`inline-flex items-center gap-1 rounded border px-2 py-1 font-mono text-xs ${
-                          pt.startMs !== null || pt.endMs !== null
-                            ? 'border-blue-800 bg-blue-950/40 text-blue-300'
-                            : 'border-zinc-700 bg-[#0c0d10] text-zinc-400 hover:text-zinc-200'
-                        }`}
-                      >
-                        <Scissors className="h-3 w-3" />
-                        {pt.startMs !== null || pt.endMs !== null
-                          ? `${formatTimestamp(pt.startMs ?? 0, true)} → ${
-                              pt.endMs !== null ? formatTimestamp(pt.endMs, true) : 'fim'
-                            }`
-                          : 'Trecho'}
-                      </button>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditingClipPt({ playlistId: selectedPlaylist.id, pt })
+                          }
+                          className={`inline-flex items-center gap-1 rounded border px-2 py-1 font-mono text-xs ${
+                            pt.startMs !== null || pt.endMs !== null
+                              ? 'border-blue-800 bg-blue-950/40 text-blue-300'
+                              : 'border-zinc-700 bg-[#0c0d10] text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          <Scissors className="h-3 w-3" />
+                          {pt.startMs !== null || pt.endMs !== null
+                            ? `${formatTimestamp(pt.startMs ?? 0, true)} → ${
+                                pt.endMs !== null ? formatTimestamp(pt.endMs, true) : 'fim'
+                              }`
+                            : 'Trecho'}
+                        </button>
 
-                      <button
-                        type="button"
-                        disabled={idx === 0}
-                        onClick={() => movePlaylistTrack(selectedPlaylist, idx, -1)}
-                        className="rounded border border-zinc-800 p-1.5 text-zinc-400 hover:bg-zinc-800 disabled:opacity-30"
-                      >
-                        <ArrowUp className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={idx === selectedPlaylist.tracks.length - 1}
-                        onClick={() => movePlaylistTrack(selectedPlaylist, idx, 1)}
-                        className="rounded border border-zinc-800 p-1.5 text-zinc-400 hover:bg-zinc-800 disabled:opacity-30"
-                      >
-                        <ArrowDown className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const res = await api.removePlaylistTrack(
-                            guildId,
-                            selectedPlaylist.id,
-                            pt.id
-                          );
-                          setPlaylists((prev) =>
-                            prev.map((p) => (p.id === selectedPlaylist.id ? res.playlist : p))
-                          );
-                        }}
-                        className="rounded border border-zinc-800 p-1.5 text-zinc-400 hover:border-red-900 hover:text-red-300"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openTransferModal({
+                              title: pt.track.title,
+                              items: [
+                                {
+                                  trackId: pt.track.id,
+                                  sourcePtId: pt.id,
+                                  startMs: pt.startMs,
+                                  endMs: pt.endMs,
+                                },
+                              ],
+                              sourcePlaylistId: selectedPlaylist.id,
+                            })
+                          }
+                          className="rounded border border-zinc-700 bg-[#0c0d10] p-1.5 text-zinc-300 hover:bg-zinc-800"
+                          title="Copiar ou mover para outra playlist"
+                        >
+                          <Copy className="h-3.5 w-3.5" />
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => movePlaylistTrack(selectedPlaylist, idx, -1)}
+                          className="rounded border border-zinc-800 p-1.5 text-zinc-400 hover:bg-zinc-800 disabled:opacity-30"
+                          title="Mover para cima"
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === selectedPlaylist.tracks.length - 1}
+                          onClick={() => movePlaylistTrack(selectedPlaylist, idx, 1)}
+                          className="rounded border border-zinc-800 p-1.5 text-zinc-400 hover:bg-zinc-800 disabled:opacity-30"
+                          title="Mover para baixo"
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const res = await api.removePlaylistTrack(
+                              guildId,
+                              selectedPlaylist.id,
+                              pt.id
+                            );
+                            setPlaylists((prev) =>
+                              prev.map((p) => (p.id === selectedPlaylist.id ? res.playlist : p))
+                            );
+                          }}
+                          className="rounded border border-zinc-800 p-1.5 text-zinc-400 hover:border-red-900 hover:text-red-300"
+                          title="Remover desta playlist"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>
@@ -1613,59 +2120,108 @@ export function LibraryWorkspace({
         </div>
       )}
 
-      {playlistTargetTrack && (
+      {/* Copy / Move to Playlist(s) Modal */}
+      {transferModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <div className="w-full max-w-sm rounded-lg border border-zinc-800 bg-[#13151a] p-5 space-y-4">
-            <h3 className="text-sm font-semibold text-zinc-100">
-              Adicionar "{playlistTargetTrack.title}" à Playlist
-            </h3>
-            {playlists.length === 0 ? (
+          <form
+            onSubmit={executeTransfer}
+            className="w-full max-w-md rounded-lg border border-zinc-800 bg-[#13151a] p-5 space-y-4"
+          >
+            <div>
+              <h3 className="text-sm font-semibold text-zinc-100">
+                {transferModal.sourcePlaylistId
+                  ? `Copiar ou mover: ${transferModal.title}`
+                  : `Adicionar à(s) playlist(s): ${transferModal.title}`}
+              </h3>
+              <p className="mt-0.5 text-xs text-zinc-400">
+                Os intervalos de início e término configurados são preservados.
+              </p>
+            </div>
+
+            {transferModal.sourcePlaylistId && (
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTransferMode('copy')}
+                  className={`rounded border py-1.5 text-xs font-medium ${
+                    transferMode === 'copy'
+                      ? 'border-blue-600 bg-blue-600/20 text-blue-200'
+                      : 'border-zinc-700 bg-[#0c0d10] text-zinc-400'
+                  }`}
+                >
+                  Copiar (manter aqui)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTransferMode('move')}
+                  className={`rounded border py-1.5 text-xs font-medium ${
+                    transferMode === 'move'
+                      ? 'border-blue-600 bg-blue-600/20 text-blue-200'
+                      : 'border-zinc-700 bg-[#0c0d10] text-zinc-400'
+                  }`}
+                >
+                  Mover (tirar desta)
+                </button>
+              </div>
+            )}
+
+            {playlists.filter((p) => p.id !== transferModal.sourcePlaylistId).length === 0 ? (
               <p className="text-xs text-zinc-400">
-                Nenhuma playlist criada ainda. Clique em "+ Nova Playlist" na barra da Biblioteca.
+                Crie outra playlist na barra da Biblioteca para poder copiar ou mover faixas.
               </p>
             ) : (
-              <select
-                value={selectedPlaylistModalId}
-                onChange={(e) => setSelectedPlaylistModalId(e.target.value)}
-                className="w-full rounded border border-zinc-700 bg-[#0c0d10] px-3 py-2 text-sm text-zinc-100"
-              >
-                {playlists.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
+              <div className="max-h-52 overflow-y-auto divide-y divide-zinc-800 rounded border border-zinc-800 bg-[#0c0d10]">
+                {playlists
+                  .filter((p) => p.id !== transferModal.sourcePlaylistId)
+                  .map((p) => {
+                    const checked = targetPlaylistIds.has(p.id);
+                    return (
+                      <label
+                        key={p.id}
+                        className="flex items-center justify-between px-3 py-2.5 text-xs text-zinc-200 cursor-pointer hover:bg-zinc-900"
+                      >
+                        <span className="flex items-center gap-2.5">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => {
+                              setTargetPlaylistIds((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(p.id)) next.delete(p.id);
+                                else next.add(p.id);
+                                return next;
+                              });
+                            }}
+                            className="accent-blue-500"
+                          />
+                          <span>{p.name}</span>
+                        </span>
+                        <span className="text-zinc-500">{p.tracks.length} faixas</span>
+                      </label>
+                    );
+                  })}
+              </div>
             )}
+
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setPlaylistTargetTrack(null)}
+                onClick={() => setTransferModal(null)}
                 className="rounded border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300"
               >
-                Fechar
+                Cancelar
               </button>
-              {playlists.length > 0 && (
+              {playlists.filter((p) => p.id !== transferModal.sourcePlaylistId).length > 0 && (
                 <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      await api.addPlaylistTrack(guildId, selectedPlaylistModalId, {
-                        trackId: playlistTargetTrack.id,
-                      });
-                      onNotify('Faixa adicionada à playlist.');
-                      setPlaylistTargetTrack(null);
-                      void loadData();
-                    } catch (err) {
-                      onNotify(err instanceof Error ? err.message : 'Erro ao adicionar.', true);
-                    }
-                  }}
-                  className="rounded bg-blue-600 px-3.5 py-1.5 text-xs font-medium text-white"
+                  type="submit"
+                  disabled={targetPlaylistIds.size === 0}
+                  className="rounded bg-blue-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-40"
                 >
-                  Adicionar
+                  {transferMode === 'move' ? 'Mover' : 'Copiar'}
                 </button>
               )}
             </div>
-          </div>
+          </form>
         </div>
       )}
     </div>

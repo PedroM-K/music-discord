@@ -289,6 +289,12 @@ export const api = {
       }
     ),
 
+  reorderLibraryTracks: (guildId: string, orderedIds: string[]) =>
+    requestJson<{ tracks: LibraryTrack[] }>(`/api/guilds/${guildId}/library/reorder`, {
+      method: 'PUT',
+      body: JSON.stringify({ orderedIds }),
+    }),
+
   // Playlists
   getPlaylists: (guildId: string) =>
     requestJson<{ playlists: Playlist[] }>(`/api/guilds/${guildId}/playlists`),
@@ -327,6 +333,28 @@ export const api = {
       {
         method: 'POST',
         body: JSON.stringify(payload),
+      }
+    ),
+
+  addPlaylistTracksBatch: (
+    guildId: string,
+    playlistId: string,
+    items: Array<{ trackId: string; startMs?: number | null; endMs?: number | null }>
+  ) =>
+    requestJson<{ addedCount: number; playlist: Playlist }>(
+      `/api/guilds/${guildId}/playlists/${playlistId}/tracks/batch`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ items }),
+      }
+    ),
+
+  duplicatePlaylist: (guildId: string, playlistId: string, name?: string) =>
+    requestJson<{ playlist: Playlist }>(
+      `/api/guilds/${guildId}/playlists/${playlistId}/duplicate`,
+      {
+        method: 'POST',
+        body: JSON.stringify(name ? { name } : {}),
       }
     ),
 

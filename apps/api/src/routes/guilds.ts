@@ -756,6 +756,18 @@ export function createGuildsRouter(
     res.json({ state, enqueuedCount: items.length });
   });
 
+  router.put('/:guildId/library/reorder', async (req, res) => {
+    const guildId = String(req.params.guildId);
+    const schema = z.object({ orderedIds: z.array(z.string().uuid()).min(1) });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Ordem das músicas inválida.' });
+      return;
+    }
+    const tracks = await repo.reorderLibraryTracks(guildId, parsed.data.orderedIds);
+    res.json({ tracks });
+  });
+
   router.delete('/:guildId/library/:trackId', async (req, res) => {
     const guildId = String(req.params.guildId);
     const trackId = String(req.params.trackId);
@@ -955,6 +967,92 @@ export function createGuildsRouter(
       return;
     }
     res.status(201).json({ item, playlist: await repo.getPlaylist(guildId, playlistId) });
+  });
+
+  router.post('/:guildId/playlists/:playlistId/tracks/batch', async (req, res) => {
+    const guildId = String(req.params.guildId);
+    const playlistId = String(req.params.playlistId);
+    const schema = z.object({
+      items: z
+        .array(
+          z.object({
+            trackId: z.string().uuid(),
+            startMs: z.number().int().nonnegative().nullable().optional(),
+            endMs: z.number().int().positive().nullable().optional(),
+          })
+        )
+        .min(1),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Lista de faixas inválida.' });
+      return;
+    }
+
+    const playlist = await repo.getPlaylist(guildId, playlistId);
+    if (!playlist) {
+      res.status(404).json({ error: 'Playlist não encontrada.' });
+      return;
+    }
+
+    let addedCount = 0;
+    for (const entry of parsed.data.items) {
+      const track = await repo.getLibraryTrack(guildId, entry.trackId);
+      if (!track) continue;
+      const startMs = entry.startMs !== undefined ? entry.startMs : track.defaultStartMs;
+      const endMs = entry.endMs !== undefined ? entry.endMs : track.defaultEndMs;
+      const clip = validateClipRange(startMs, endMs, track.durationMs);
+      if (!clip.valid) continue;
+      await repo.addPlaylistTrack({
+        guildId,
+        playlistId,
+        trackId: track.id,
+        startMs: clip.startMs,
+        endMs: clip.endMs,
+      });
+      addedCount += 1;
+    }
+
+    res.status(201).json({
+      addedCount,
+      playlist: await repo.getPlaylist(guildId, playlistId),
+    });
+  });
+
+  router.post('/:guildId/playlists/:playlistId/duplicate', async (req: AuthenticatedRequest, res) => {
+    const guildId = String(req.params.guildId);
+    const playlistId = String(req.params.playlistId);
+    const source = await repo.getPlaylist(guildId, playlistId);
+    if (!source) {
+      res.status(404).json({ error: 'Playlist não encontrada.' });
+      return;
+    }
+
+    const schema = z.object({ name: z.string().min(1).max(120).optional() }).optional();
+    const parsed = schema.safeParse(req.body);
+    const copyName =
+      parsed.success && parsed.data?.name ? parsed.data.name : `${source.name} (Cópia)`;
+
+    const created = await repo.createPlaylist({
+      guildId,
+      name: copyName,
+      description: source.description,
+      repeatMode: source.repeatMode,
+      shuffle: source.shuffle,
+      createdByUserId: req.userSession!.userId,
+    });
+
+    for (const pt of source.tracks) {
+      await repo.addPlaylistTrack({
+        guildId,
+        playlistId: created.id,
+        trackId: pt.trackId,
+        startMs: pt.startMs,
+        endMs: pt.endMs,
+      });
+    }
+
+    res.status(201).json({ playlist: await repo.getPlaylist(guildId, created.id) });
   });
 
   router.patch('/:guildId/playlists/:playlistId/tracks/:ptId/clip', async (req, res) => {

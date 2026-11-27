@@ -329,6 +329,7 @@ export class SupabaseRepository implements DataRepository {
       .from('library_tracks')
       .select('*')
       .eq('guild_id', guildId)
+      .order('sort_order', { ascending: true })
       .order('created_at', { ascending: false });
 
     if (sourceFilter && sourceFilter !== 'all') {
@@ -378,6 +379,18 @@ export class SupabaseRepository implements DataRepository {
   }
 
   async createLibraryTrack(input: CreateLibraryTrackInput): Promise<LibraryTrack> {
+    const { data: minRow } = await this.client
+      .from('library_tracks')
+      .select('sort_order')
+      .eq('guild_id', input.guildId)
+      .order('sort_order', { ascending: true })
+      .limit(1)
+      .maybeSingle();
+    const nextOrder =
+      minRow?.sort_order !== undefined && minRow?.sort_order !== null
+        ? Number(minRow.sort_order) - 1
+        : 0;
+
     const { data, error } = await this.client
       .from('library_tracks')
       .insert({
@@ -396,12 +409,39 @@ export class SupabaseRepository implements DataRepository {
         compliance_note: input.complianceNote ?? null,
         default_start_ms: input.defaultStartMs ?? null,
         default_end_ms: input.defaultEndMs ?? null,
+        sort_order: nextOrder,
         added_by_user_id: input.addedByUserId,
       })
       .select('*')
       .single();
     if (error) throw error;
     return mapLibraryTrack(data, []);
+  }
+
+  async reorderLibraryTracks(guildId: string, orderedIds: string[]): Promise<LibraryTrack[]> {
+    const existing = await this.getLibraryTracks(guildId);
+    const byId = new Map(existing.map((t) => [t.id, t]));
+    const reordered: LibraryTrack[] = [];
+    const seen = new Set<string>();
+    for (const id of orderedIds) {
+      const found = byId.get(id);
+      if (found && !seen.has(id)) {
+        seen.add(id);
+        reordered.push(found);
+      }
+    }
+    for (const t of existing) {
+      if (!seen.has(t.id)) reordered.push(t);
+    }
+    for (let i = 0; i < reordered.length; i += 1) {
+      const { error } = await this.client
+        .from('library_tracks')
+        .update({ sort_order: i })
+        .eq('guild_id', guildId)
+        .eq('id', reordered[i].id);
+      if (error) throw error;
+    }
+    return this.getLibraryTracks(guildId);
   }
 
   async updateLibraryTrack(

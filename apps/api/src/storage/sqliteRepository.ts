@@ -143,6 +143,7 @@ export class SqliteRepository implements DataRepository {
         default_start_ms INTEGER,
         default_end_ms INTEGER,
         is_favorite INTEGER NOT NULL DEFAULT 0,
+        sort_order INTEGER NOT NULL DEFAULT 0,
         added_by_user_id TEXT NOT NULL,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
@@ -212,6 +213,7 @@ export class SqliteRepository implements DataRepository {
       "ALTER TABLE guild_settings ADD COLUMN audio_filter TEXT NOT NULL DEFAULT 'off'",
       'ALTER TABLE guild_settings ADD COLUMN stay_247 INTEGER NOT NULL DEFAULT 0',
       'ALTER TABLE library_tracks ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0',
+      'ALTER TABLE library_tracks ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0',
     ]) {
       try {
         this.db.exec(ddl);
@@ -420,7 +422,7 @@ export class SqliteRepository implements DataRepository {
       sql += ' AND source = ?';
       params.push(sourceFilter);
     }
-    sql += ' ORDER BY created_at DESC';
+    sql += ' ORDER BY sort_order ASC, created_at DESC';
 
     const rows = this.db.prepare(sql).all(...params) as Record<string, unknown>[];
     const playlistMap = new Map<string, string[]>();
@@ -461,10 +463,17 @@ export class SqliteRepository implements DataRepository {
   async createLibraryTrack(input: CreateLibraryTrackInput): Promise<LibraryTrack> {
     const id = randomUUID();
     const now = new Date().toISOString();
+    const minRow = this.db
+      .prepare('SELECT MIN(sort_order) as min_order FROM library_tracks WHERE guild_id = ?')
+      .get(input.guildId) as { min_order: number | null } | undefined;
+    const nextOrder =
+      minRow?.min_order !== undefined && minRow?.min_order !== null
+        ? Number(minRow.min_order) - 1
+        : 0;
     this.db
       .prepare(
-        `INSERT INTO library_tracks (id, guild_id, title, artist, cover_url, duration_ms, source, storage_kind, external_url, storage_path, mime_type, file_size_bytes, playable, compliance_note, default_start_ms, default_end_ms, added_by_user_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO library_tracks (id, guild_id, title, artist, cover_url, duration_ms, source, storage_kind, external_url, storage_path, mime_type, file_size_bytes, playable, compliance_note, default_start_ms, default_end_ms, sort_order, added_by_user_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -483,11 +492,36 @@ export class SqliteRepository implements DataRepository {
         input.complianceNote ?? null,
         input.defaultStartMs ?? null,
         input.defaultEndMs ?? null,
+        nextOrder,
         input.addedByUserId,
         now,
         now
       );
     return (await this.getLibraryTrack(input.guildId, id))!;
+  }
+
+  async reorderLibraryTracks(guildId: string, orderedIds: string[]): Promise<LibraryTrack[]> {
+    const existing = await this.getLibraryTracks(guildId);
+    const byId = new Map(existing.map((t) => [t.id, t]));
+    const reordered: LibraryTrack[] = [];
+    const seen = new Set<string>();
+    for (const id of orderedIds) {
+      const found = byId.get(id);
+      if (found && !seen.has(id)) {
+        seen.add(id);
+        reordered.push(found);
+      }
+    }
+    for (const t of existing) {
+      if (!seen.has(t.id)) reordered.push(t);
+    }
+    const stmt = this.db.prepare(
+      'UPDATE library_tracks SET sort_order = ? WHERE guild_id = ? AND id = ?'
+    );
+    for (let i = 0; i < reordered.length; i += 1) {
+      stmt.run(i, guildId, reordered[i].id);
+    }
+    return this.getLibraryTracks(guildId);
   }
 
   async updateLibraryTrack(

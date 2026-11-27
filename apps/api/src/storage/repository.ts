@@ -95,6 +95,7 @@ export interface DataRepository {
       isFavorite?: boolean;
     }
   ): Promise<LibraryTrack | null>;
+  reorderLibraryTracks(guildId: string, orderedIds: string[]): Promise<LibraryTrack[]>;
   deleteLibraryTrack(guildId: string, trackId: string): Promise<LibraryTrack | null>;
 
   // Playlists
