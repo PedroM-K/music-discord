@@ -277,6 +277,18 @@ export const api = {
       }
     ),
 
+  playLibraryTracks: (
+    guildId: string,
+    payload: { trackIds: string[]; startTrackId?: string; shuffle?: boolean }
+  ) =>
+    requestJson<{ state: GuildRuntimeState; enqueuedCount: number }>(
+      `/api/guilds/${guildId}/library/play`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
   // Playlists
   getPlaylists: (guildId: string) =>
     requestJson<{ playlists: Playlist[] }>(`/api/guilds/${guildId}/playlists`),

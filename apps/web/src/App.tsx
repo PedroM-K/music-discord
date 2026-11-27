@@ -2,13 +2,10 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   AudioLines,
   Library,
-  ListMusic,
-  ListOrdered,
   LogOut,
   Pause,
   Play,
   PlusCircle,
-  Radio,
   Settings,
   SkipForward,
   Sliders,
@@ -16,22 +13,19 @@ import {
 } from 'lucide-react';
 import { formatTimestamp, type UserSession } from '@music-discord/shared';
 import { AddMusicView } from './components/AddMusicView';
-import { LibraryView } from './components/LibraryView';
-import { PlayerOverview } from './components/PlayerOverview';
-import { PlaylistsView } from './components/PlaylistsView';
-import { QueueView } from './components/QueueView';
+import { LibraryWorkspace } from './components/LibraryWorkspace';
 import { SettingsView } from './components/SettingsView';
 import { api } from './lib/api';
 import { useGuildSocket } from './lib/useGuildSocket';
 
-type Tab = 'overview' | 'add' | 'queue' | 'library' | 'playlists' | 'settings';
+type Tab = 'library' | 'add' | 'settings';
 
 export function App() {
   const [authChecked, setAuthChecked] = useState(false);
   const [oauthConfigured, setOauthConfigured] = useState(true);
   const [user, setUser] = useState<UserSession | null>(null);
   const [selectedGuildId, setSelectedGuildId] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>('overview');
+  const [tab, setTab] = useState<Tab>('library');
   const [selectedVoiceChannelId, setSelectedVoiceChannelId] = useState('');
   const [toast, setToast] = useState<{ msg: string; isError?: boolean } | null>(null);
 
@@ -143,12 +137,9 @@ export function App() {
     );
   }
 
-  const navItems: Array<{ id: Tab; label: string; icon: typeof Radio }> = [
-    { id: 'overview', label: 'Visão Geral', icon: Radio },
+  const navItems: Array<{ id: Tab; label: string; icon: typeof Library }> = [
+    { id: 'library', label: 'Biblioteca', icon: Library },
     { id: 'add', label: 'Adicionar Músicas', icon: PlusCircle },
-    { id: 'queue', label: 'Fila de Reprodução', icon: ListOrdered },
-    { id: 'library', label: 'Biblioteca Musical', icon: Library },
-    { id: 'playlists', label: 'Playlists', icon: ListMusic },
     { id: 'settings', label: 'Configurações', icon: Settings },
   ];
 
@@ -315,40 +306,18 @@ export function App() {
             </div>
           ) : (
             <>
-              {tab === 'overview' && (
-                <PlayerOverview
+              {tab === 'library' && (
+                <LibraryWorkspace
                   guildId={selectedGuildId}
                   state={state}
                   displayPositionMs={displayPositionMs}
                   onStateChange={setState}
                   onNotify={notify}
-                  onNavigateQueue={() => setTab('queue')}
+                  onGoAddMusic={() => setTab('add')}
                 />
               )}
               {tab === 'add' && (
                 <AddMusicView
-                  guildId={selectedGuildId}
-                  onStateChange={setState}
-                  onNotify={notify}
-                />
-              )}
-              {tab === 'queue' && (
-                <QueueView
-                  guildId={selectedGuildId}
-                  state={state}
-                  onStateChange={setState}
-                  onNotify={notify}
-                />
-              )}
-              {tab === 'library' && (
-                <LibraryView
-                  guildId={selectedGuildId}
-                  onStateChange={setState}
-                  onNotify={notify}
-                />
-              )}
-              {tab === 'playlists' && (
-                <PlaylistsView
                   guildId={selectedGuildId}
                   onStateChange={setState}
                   onNotify={notify}
@@ -424,9 +393,9 @@ export function App() {
 
                 <button
                   type="button"
-                  onClick={() => setTab('overview')}
+                  onClick={() => setTab('library')}
                   className="rounded border border-zinc-800 p-1.5 text-zinc-400 hover:text-zinc-100"
-                  title="Abrir player completo"
+                  title="Ir para Biblioteca / Player"
                 >
                   <Sliders className="h-3.5 w-3.5" />
                 </button>

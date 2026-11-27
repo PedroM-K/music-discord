@@ -637,7 +637,123 @@ export function createGuildsRouter(
     }
 
     const track = await repo.updateLibraryTrack(guildId, trackId, parsed.data);
+
+    if (
+      track &&
+      (parsed.data.defaultStartMs !== undefined || parsed.data.defaultEndMs !== undefined)
+    ) {
+      await hub.withGuildLock(guildId, async () => {
+        const queue = await repo.getQueue(guildId);
+        const activeMatches = queue.filter((q) => q.trackId === trackId);
+        if (activeMatches.length > 0) {
+          for (const q of activeMatches) {
+            await repo.updateQueueItemClip(guildId, q.id, track.defaultStartMs, track.defaultEndMs);
+          }
+          await hub.pushGuildSnapshotToBot(guildId);
+          const currentState = await hub.getGuildState(guildId);
+          if (currentState.currentTrack?.trackId === trackId && currentState.status === 'playing') {
+            await hub.dispatchBotCommand(
+              { guildId, type: 'play_now', queueItemId: currentState.currentTrack.id },
+              1500
+            );
+          }
+          await hub.broadcastGuildState(guildId);
+        }
+      });
+    }
+
     res.json({ track });
+  });
+
+  router.post('/:guildId/library/play', async (req: AuthenticatedRequest, res) => {
+    const guildId = String(req.params.guildId);
+    const schema = z.object({
+      trackIds: z.array(z.string().uuid()).min(1),
+      startTrackId: z.string().uuid().optional(),
+      shuffle: z.boolean().optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Selecione ao menos uma faixa para reproduzir.' });
+      return;
+    }
+
+    const allTracks = await repo.getLibraryTracks(guildId);
+    const byId = new Map(allTracks.map((t) => [t.id, t]));
+    const caps = providers.listCapabilities();
+    const canResolve = (src: string) =>
+      caps.some(
+        (c) =>
+          (c.id === src || (src === 'youtube_music' && c.id === 'youtube')) &&
+          c.supportsDirectPlayback
+      );
+
+    let ordered = parsed.data.trackIds
+      .map((id) => byId.get(id))
+      .filter((t): t is NonNullable<typeof t> => Boolean(t && (t.playable || canResolve(t.source))));
+
+    if (ordered.length === 0) {
+      res.status(422).json({
+        error: 'Nenhuma das faixas selecionadas possui áudio reproduzível direto.',
+      });
+      return;
+    }
+
+    if (parsed.data.startTrackId) {
+      const idx = ordered.findIndex((t) => t.id === parsed.data.startTrackId);
+      if (idx > 0) {
+        ordered = [...ordered.slice(idx), ...ordered.slice(0, idx)];
+      }
+    }
+
+    if (parsed.data.shuffle && ordered.length > 1) {
+      const first = parsed.data.startTrackId ? ordered[0] : null;
+      const rest = first ? ordered.slice(1) : [...ordered];
+      for (let i = rest.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [rest[i], rest[j]] = [rest[j], rest[i]];
+      }
+      ordered = first ? [first, ...rest] : rest;
+    }
+
+    const items = ordered.map((t) => ({
+      guildId,
+      trackId: t.id,
+      title: t.title,
+      artist: t.artist,
+      coverUrl: t.coverUrl,
+      durationMs: t.durationMs,
+      source: t.source,
+      storageKind: t.storageKind,
+      sourceUrl: t.externalUrl,
+      storagePath: t.storagePath,
+      startMs: t.defaultStartMs,
+      endMs: t.defaultEndMs,
+      requestedByUserId: req.userSession!.userId,
+      requestedByName: req.userSession!.globalName || req.userSession!.username,
+    }));
+
+    const state = await hub.withGuildLock(guildId, async () => {
+      const queue = await repo.replaceQueue(guildId, items);
+      if (queue[0]) {
+        await repo.upsertPlayerSnapshot({
+          guildId,
+          currentQueueItemId: queue[0].id,
+          status: 'buffering',
+          positionMs: queue[0].startMs ?? 0,
+          voiceChannelId: null,
+          voiceChannelName: null,
+          revision: 0,
+        });
+      }
+      await hub.pushGuildSnapshotToBot(guildId);
+      if (queue[0] && hub.isBotOnline()) {
+        await hub.dispatchBotCommand({ guildId, type: 'play_now', queueItemId: queue[0].id }, 1500);
+      }
+      return hub.broadcastGuildState(guildId);
+    });
+
+    res.json({ state, enqueuedCount: items.length });
   });
 
   router.delete('/:guildId/library/:trackId', async (req, res) => {

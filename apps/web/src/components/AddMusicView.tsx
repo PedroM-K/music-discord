@@ -97,22 +97,22 @@ export function AddMusicView({ guildId, onStateChange, onNotify }: AddMusicViewP
     }
   }
 
-  async function handleAddToQueue(
+  async function handleSaveAndPlay(
     item: {
       title: string;
       artist: string;
       coverUrl: string | null;
       durationMs: number | null;
       source: MusicSource;
-      storageKind: 'stored_file' | 'external_reference';
-      sourceUrl: string | null;
+      externalUrl: string;
       playable: boolean;
+      complianceNote: string | null;
     },
-    playNow = false
+    playNow: boolean
   ) {
     if (!item.playable) {
       onNotify(
-        'Esta fonte não permite reprodução direta por restrição de DRM/licença. Salve como referência ou envie seu próprio arquivo de áudio.',
+        'Esta fonte não permite reprodução direta por restrição de DRM/licença. Salve como referência ou busque uma versão reproduzível.',
         true
       );
       return;
@@ -120,22 +120,33 @@ export function AddMusicView({ guildId, onStateChange, onNotify }: AddMusicViewP
 
     try {
       const clip = getClipRange(item.durationMs);
-      const res = await api.enqueue(guildId, {
+      const { track } = await api.addLibraryReference(guildId, {
         title: item.title,
         artist: item.artist,
         coverUrl: item.coverUrl,
         durationMs: item.durationMs,
         source: item.source,
-        storageKind: item.storageKind,
-        sourceUrl: item.sourceUrl,
+        storageKind: 'external_reference',
+        externalUrl: item.externalUrl,
+        playable: item.playable,
+        complianceNote: item.complianceNote,
+        defaultStartMs: clip.startMs,
+        defaultEndMs: clip.endMs,
+      });
+
+      const res = await api.enqueueLibraryTrack(guildId, track.id, {
         startMs: clip.startMs,
         endMs: clip.endMs,
         playNow,
       });
       onStateChange(res.state);
-      onNotify(playNow ? `Reproduzindo "${item.title}".` : `"${item.title}" adicionada à fila.`);
+      onNotify(
+        playNow
+          ? `"${track.title}" salva na biblioteca e reproduzindo agora.`
+          : `"${track.title}" salva na biblioteca e adicionada à reprodução.`
+      );
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Não foi possível adicionar à fila.', true);
+      onNotify(err instanceof Error ? err.message : 'Não foi possível adicionar.', true);
     }
   }
 
@@ -226,9 +237,9 @@ export function AddMusicView({ guildId, onStateChange, onNotify }: AddMusicViewP
       onNotify(`Arquivo "${track.title}" enviado para a biblioteca.`);
 
       if (alsoEnqueue) {
-        const res = await api.enqueueLibraryTrack(guildId, track.id);
+        const res = await api.enqueueLibraryTrack(guildId, track.id, { playNow: true });
         onStateChange(res.state);
-        onNotify(`"${track.title}" enviada e adicionada à fila.`);
+        onNotify(`"${track.title}" salva na biblioteca e reproduzindo agora.`);
       }
 
       setUploadFile(null);
@@ -297,52 +308,14 @@ export function AddMusicView({ guildId, onStateChange, onNotify }: AddMusicViewP
 
           <div className="flex flex-wrap items-center gap-2">
             {item.playable && (
-              <>
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleAddToQueue(
-                      {
-                        title: item.title,
-                        artist: item.artist,
-                        coverUrl: item.coverUrl,
-                        durationMs: item.durationMs,
-                        source: item.source,
-                        storageKind: 'external_reference',
-                        sourceUrl: item.streamUrl ?? item.externalUrl,
-                        playable: item.playable,
-                      },
-                      false
-                    )
-                  }
-                  className="inline-flex items-center gap-1.5 rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-500"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Adicionar à fila
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleAddToQueue(
-                      {
-                        title: item.title,
-                        artist: item.artist,
-                        coverUrl: item.coverUrl,
-                        durationMs: item.durationMs,
-                        source: item.source,
-                        storageKind: 'external_reference',
-                        sourceUrl: item.streamUrl ?? item.externalUrl,
-                        playable: item.playable,
-                      },
-                      true
-                    )
-                  }
-                  className="inline-flex items-center gap-1.5 rounded border border-zinc-700 bg-[#0c0d10] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800"
-                >
-                  <Play className="h-3.5 w-3.5" />
-                  Tocar agora
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={() => handleSaveAndPlay(item, true)}
+                className="inline-flex items-center gap-1.5 rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-500"
+              >
+                <Play className="h-3.5 w-3.5 fill-current" />
+                Salvar e Tocar agora
+              </button>
             )}
 
             <button
@@ -667,7 +640,7 @@ export function AddMusicView({ guildId, onStateChange, onNotify }: AddMusicViewP
               disabled={uploading || !uploadFile}
               className="rounded bg-zinc-800 px-4 py-2 text-xs font-medium text-zinc-100 hover:bg-zinc-700 disabled:opacity-50"
             >
-              {uploading ? 'Enviando...' : 'Salvar apenas na biblioteca'}
+              {uploading ? 'Enviando...' : 'Salvar na biblioteca'}
             </button>
             <button
               type="button"
@@ -675,7 +648,7 @@ export function AddMusicView({ guildId, onStateChange, onNotify }: AddMusicViewP
               onClick={(e) => handleUpload(e, true)}
               className="rounded bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-50"
             >
-              {uploading ? 'Enviando...' : 'Enviar e adicionar à fila'}
+              {uploading ? 'Enviando...' : 'Enviar e Tocar agora'}
             </button>
           </div>
         </form>
