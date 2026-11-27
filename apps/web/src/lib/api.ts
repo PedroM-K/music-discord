@@ -2,7 +2,9 @@ import type {
   GuildRuntimeState,
   GuildSettings,
   LibraryTrack,
+  LyricsResult,
   MusicSource,
+  PlaybackHistoryEntry,
   Playlist,
   ProviderResolveResult,
   ProviderSearchResult,
@@ -118,6 +120,27 @@ export const api = {
       method: 'POST',
     }),
 
+  seek: (guildId: string, positionMs: number) =>
+    requestJson<{ state: GuildRuntimeState }>(`/api/guilds/${guildId}/player/seek`, {
+      method: 'POST',
+      body: JSON.stringify({ positionMs }),
+    }),
+
+  getHistory: (guildId: string) =>
+    requestJson<{ history: PlaybackHistoryEntry[] }>(`/api/guilds/${guildId}/history`),
+
+  getLyrics: (title: string, artist?: string) => {
+    const params = new URLSearchParams({ title });
+    if (artist) params.set('artist', artist);
+    return requestJson<{ lyrics: LyricsResult }>(`/api/music/lyrics?${params.toString()}`);
+  },
+
+  playFavorites: (guildId: string) =>
+    requestJson<{ state: GuildRuntimeState; enqueuedCount: number }>(
+      `/api/guilds/${guildId}/playlists/play-favorites`,
+      { method: 'POST' }
+    ),
+
   setVolume: (guildId: string, payload: { volume?: number; delta?: number }) =>
     requestJson<{ state: GuildRuntimeState }>(`/api/guilds/${guildId}/player/volume`, {
       method: 'POST',
@@ -228,6 +251,7 @@ export const api = {
       artist?: string;
       defaultStartMs?: number | null;
       defaultEndMs?: number | null;
+      isFavorite?: boolean;
     }
   ) =>
     requestJson<{ track: LibraryTrack }>(`/api/guilds/${guildId}/library/${trackId}`, {

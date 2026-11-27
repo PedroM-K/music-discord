@@ -17,8 +17,12 @@ const SLASH_COMMANDS = [
   { cmd: '/skip / /previous', desc: 'Avança para próxima faixa ou retorna à anterior' },
   { cmd: '/stop', desc: 'Para a reprodução e limpa a fila' },
   { cmd: '/volume [porcentagem] [ajuste]', desc: 'Ajusta gradualmente o volume (ex: 50 ou -10)' },
+  { cmd: '/seek <tempo>', desc: 'Avança ou volta para um tempo exato (ex: 01:15)' },
+  { cmd: '/filter <efeito>', desc: 'Aplica filtro em tempo real (bassboost, nightcore, 8d, etc.)' },
+  { cmd: '/247', desc: 'Ativa ou desativa o modo 24/7 no canal de voz' },
+  { cmd: '/lyrics [musica]', desc: 'Exibe a letra da música atual ou pesquisada' },
   { cmd: '/queue / /nowplaying', desc: 'Exibe fila atual ou faixa em reprodução' },
-  { cmd: '/shuffle / /repeat <modo>', desc: 'Alterna aleatório ou define repetição' },
+  { cmd: '/shuffle / /repeat <modo>', desc: 'Alterna aleatório ou define loop' },
 ];
 
 export function SettingsView({ guildId, onStateChange, onNotify }: SettingsViewProps) {

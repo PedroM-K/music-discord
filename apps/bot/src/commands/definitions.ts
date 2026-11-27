@@ -97,4 +97,46 @@ export const slashCommandDefinitions = [
           { name: 'Repetir fila/playlist', value: 'queue' }
         )
     ),
+
+  new SlashCommandBuilder()
+    .setName('seek')
+    .setDescription('Avança ou volta para um tempo exato da música atual.')
+    .addStringOption((opt) =>
+      opt
+        .setName('tempo')
+        .setDescription('Tempo desejado (ex: 01:15 ou 01:30.500)')
+        .setRequired(true)
+    ),
+
+  new SlashCommandBuilder()
+    .setName('filter')
+    .setDescription('Aplica um filtro de áudio em tempo real.')
+    .addStringOption((opt) =>
+      opt
+        .setName('efeito')
+        .setDescription('Filtro de áudio')
+        .setRequired(true)
+        .addChoices(
+          { name: 'Normal (Sem filtro)', value: 'off' },
+          { name: 'Bass Boost', value: 'bassboost' },
+          { name: 'Nightcore', value: 'nightcore' },
+          { name: 'Vaporwave', value: 'vaporwave' },
+          { name: 'Áudio 8D', value: '8d' },
+          { name: 'Karaoke', value: 'karaoke' }
+        )
+    ),
+
+  new SlashCommandBuilder()
+    .setName('247')
+    .setDescription('Ativa ou desativa o modo 24/7 (não desconectar por inatividade).'),
+
+  new SlashCommandBuilder()
+    .setName('lyrics')
+    .setDescription('Busca e exibe a letra da música atual (ou de uma pesquisa).')
+    .addStringOption((opt) =>
+      opt
+        .setName('musica')
+        .setDescription('Nome opcional da música (deixe vazio para usar a música atual)')
+        .setRequired(false)
+    ),
 ].map((cmd) => cmd.toJSON());

@@ -15,6 +15,15 @@ export const StorageKindSchema = z.enum(['stored_file', 'external_reference']);
 
 export const RepeatModeSchema = z.enum(['off', 'track', 'queue']);
 
+export const AudioFilterSchema = z.enum([
+  'off',
+  'bassboost',
+  'nightcore',
+  'vaporwave',
+  '8d',
+  'karaoke',
+]);
+
 export const ClipRangeInputSchema = z
   .object({
     startMs: z.number().int().nonnegative().nullable().optional(),
@@ -61,6 +70,8 @@ export const UpdateGuildSettingsSchema = z.object({
   repeatMode: RepeatModeSchema.optional(),
   shuffle: z.boolean().optional(),
   autoplay: z.boolean().optional(),
+  audioFilter: AudioFilterSchema.optional(),
+  stay247: z.boolean().optional(),
   inactivityTimeoutMs: z.number().int().min(10000).max(3600000).optional(),
   recoverQueueOnRestart: z.boolean().optional(),
 });
@@ -87,6 +98,7 @@ export const UpdateLibraryTrackSchema = z.object({
   artist: z.string().min(1).max(200).optional(),
   defaultStartMs: z.number().int().nonnegative().nullable().optional(),
   defaultEndMs: z.number().int().positive().nullable().optional(),
+  isFavorite: z.boolean().optional(),
 });
 
 export const CreatePlaylistSchema = z.object({

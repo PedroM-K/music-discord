@@ -92,6 +92,7 @@ export interface DataRepository {
       artist?: string;
       defaultStartMs?: number | null;
       defaultEndMs?: number | null;
+      isFavorite?: boolean;
     }
   ): Promise<LibraryTrack | null>;
   deleteLibraryTrack(guildId: string, trackId: string): Promise<LibraryTrack | null>;
@@ -142,6 +143,7 @@ export interface DataRepository {
   // Playback history
   pushHistory(guildId: string, track: PlaybackHistoryEntry['track']): Promise<void>;
   popHistory(guildId: string): Promise<PlaybackHistoryEntry | null>;
+  getHistory(guildId: string, limit?: number): Promise<PlaybackHistoryEntry[]>;
   getHistoryCount(guildId: string): Promise<number>;
 
   // Recovery snapshot

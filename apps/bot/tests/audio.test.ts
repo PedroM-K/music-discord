@@ -10,11 +10,12 @@ import {
 } from '../src/audio/ffmpegPipeline.js';
 
 describe('bot audio pipeline', () => {
-  it('builds ffmpeg args with exact start and end segment duration', () => {
+  it('builds ffmpeg args with exact start and end segment duration and audio filter', () => {
     const args = buildFfmpegArgs({
       inputUrl: 'https://cdn.example.com/track.mp3',
       startMs: 60000,
       endMs: 73000,
+      filter: 'bassboost',
     });
 
     expect(args).toContain('-reconnect');
@@ -25,6 +26,10 @@ describe('bot audio pipeline', () => {
     const tIdx = args.indexOf('-t');
     expect(tIdx).toBeGreaterThan(-1);
     expect(args[tIdx + 1]).toBe('13.000');
+
+    const afIdx = args.indexOf('-af');
+    expect(afIdx).toBeGreaterThan(-1);
+    expect(args[afIdx + 1]).toContain('bass=');
     expect(args.slice(-2)).toEqual(['s16le', 'pipe:1']);
   });
 

@@ -15,6 +15,7 @@ import type {
   WsClientMessage,
 } from '@music-discord/shared';
 import type { ApiConfig } from '../config.js';
+import type { ProviderRegistry } from '../providers/registry.js';
 import type { AddQueueItemInput, DataRepository } from '../storage/repository.js';
 import {
   SESSION_COOKIE_NAME,
@@ -49,6 +50,7 @@ function parseCookies(cookieHeader: string | undefined): Record<string, string> 
 export class RealtimeHub {
   private readonly repo: DataRepository;
   private readonly config: ApiConfig;
+  private readonly providers?: ProviderRegistry;
 
   private botSocket: WebSocket | null = null;
   private botConnectedAt: number | null = null;
@@ -65,9 +67,10 @@ export class RealtimeHub {
     { resolve: (res: { ok: boolean; error?: string }) => void; timer: NodeJS.Timeout }
   >();
 
-  constructor(repo: DataRepository, config: ApiConfig) {
+  constructor(repo: DataRepository, config: ApiConfig, providers?: ProviderRegistry) {
     this.repo = repo;
     this.config = config;
+    this.providers = providers;
   }
 
   public isBotOnline(): boolean {
@@ -391,6 +394,35 @@ export class RealtimeHub {
               queue = await this.repo.reorderQueue(guildId, [chosen.id, ...rest]);
             }
             nextItem = queue[0] ?? null;
+          } else if (settings.autoplay && reason !== 'error' && this.providers) {
+            try {
+              const searchQuery =
+                finishedItem.artist && !finishedItem.artist.includes('Desconhecido')
+                  ? `${finishedItem.artist} music`
+                  : finishedItem.title;
+              const { results } = await this.providers.search(searchQuery, 'all');
+              const candidate = results.find(
+                (r) =>
+                  r.playable &&
+                  r.title.toLowerCase() !== finishedItem.title.toLowerCase()
+              );
+              if (candidate) {
+                nextItem = await this.repo.addQueueItem({
+                  guildId,
+                  title: candidate.title,
+                  artist: candidate.artist,
+                  coverUrl: candidate.coverUrl,
+                  durationMs: candidate.durationMs,
+                  source: candidate.source,
+                  storageKind: candidate.storageKind,
+                  sourceUrl: candidate.streamUrl ?? candidate.externalUrl,
+                  requestedByUserId: 'autoplay',
+                  requestedByName: 'Autoplay',
+                });
+              }
+            } catch {
+              // ignore autoplay lookup failures
+            }
           }
         }
       }
@@ -536,6 +568,12 @@ export class RealtimeHub {
           1000
         );
       }
+      if (patch.audioFilter !== undefined && this.isBotOnline()) {
+        await this.dispatchBotCommand(
+          { guildId, type: 'set_filter', filter: updated.audioFilter },
+          1500
+        );
+      }
       return this.broadcastGuildState(guildId);
     });
   }
@@ -593,6 +631,8 @@ export class RealtimeHub {
       repeatMode: settings.repeatMode,
       shuffle: settings.shuffle,
       autoplay: settings.autoplay,
+      audioFilter: settings.audioFilter,
+      stay247: settings.stay247,
       queue,
       canGoPrevious: historyCount > 0,
       uptimeMs: this.getUptimeMs(),

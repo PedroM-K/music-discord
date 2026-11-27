@@ -3,8 +3,10 @@ import {
   Disc3,
   Edit3,
   HardDrive,
+  Heart,
   Link2,
   ListPlus,
+  Play,
   Plus,
   Scissors,
   Search,
@@ -31,6 +33,7 @@ export function LibraryView({ guildId, onStateChange, onNotify }: LibraryViewPro
   const [search, setSearch] = useState('');
   const [sourceFilter, setSourceFilter] = useState('all');
   const [kindFilter, setKindFilter] = useState<'all' | 'stored_file' | 'external_reference'>('all');
+  const [onlyFavorites, setOnlyFavorites] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const [editingClip, setEditingClip] = useState<LibraryTrack | null>(null);
@@ -63,23 +66,44 @@ export function LibraryView({ guildId, onStateChange, onNotify }: LibraryViewPro
     void loadData();
   }, [loadData]);
 
-  const filtered = tracks.filter((t) =>
-    kindFilter === 'all' ? true : t.storageKind === kindFilter
-  );
+  const filtered = tracks.filter((t) => {
+    if (kindFilter !== 'all' && t.storageKind !== kindFilter) return false;
+    if (onlyFavorites && !t.isFavorite) return false;
+    return true;
+  });
 
   const playlistNameMap = new Map(playlists.map((p) => [p.id, p.name]));
 
   return (
     <div className="space-y-5">
-      <div>
-        <h2 className="text-lg font-semibold text-zinc-100">Biblioteca Musical</h2>
-        <p className="text-xs text-zinc-400">
-          Distingue arquivos de áudio armazenados no sistema de referências e metadados externos.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold text-zinc-100">Biblioteca Musical</h2>
+          <p className="text-xs text-zinc-400">
+            Distingue arquivos de áudio armazenados no sistema de referências e metadados externos.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={async () => {
+            try {
+              const res = await api.playFavorites(guildId);
+              onStateChange(res.state);
+              onNotify(`Tocando ${res.enqueuedCount} faixa(s) favorita(s).`);
+            } catch (err) {
+              onNotify(err instanceof Error ? err.message : 'Sem favoritas reproduzíveis.', true);
+            }
+          }}
+          className="inline-flex items-center gap-1.5 rounded bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-100 hover:bg-zinc-700"
+        >
+          <Play className="h-3.5 w-3.5 fill-current text-rose-400" />
+          Tocar Favoritas
+        </button>
       </div>
 
       {/* Filters */}
-      <div className="grid gap-3 rounded-lg border border-zinc-800 bg-[#13151a] p-4 md:grid-cols-[1fr_180px_210px]">
+      <div className="grid gap-3 rounded-lg border border-zinc-800 bg-[#13151a] p-4 md:grid-cols-[1fr_170px_190px_auto]">
         <div className="relative">
           <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-zinc-500" />
           <input
@@ -116,6 +140,19 @@ export function LibraryView({ guildId, onStateChange, onNotify }: LibraryViewPro
           <option value="stored_file">Arquivos armazenados</option>
           <option value="external_reference">Referências externas</option>
         </select>
+
+        <button
+          type="button"
+          onClick={() => setOnlyFavorites((v) => !v)}
+          className={`inline-flex items-center justify-center gap-1.5 rounded border px-3 py-1.5 text-xs font-medium transition-colors ${
+            onlyFavorites
+              ? 'border-rose-700 bg-rose-950/50 text-rose-300'
+              : 'border-zinc-700 bg-[#0c0d10] text-zinc-300 hover:bg-zinc-800'
+          }`}
+        >
+          <Heart className={`h-3.5 w-3.5 ${onlyFavorites ? 'fill-current' : ''}`} />
+          Favoritas
+        </button>
       </div>
 
       {loading ? (
@@ -194,6 +231,28 @@ export function LibraryView({ guildId, onStateChange, onNotify }: LibraryViewPro
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await api.updateLibraryTrack(guildId, track.id, {
+                        isFavorite: !track.isFavorite,
+                      });
+                      void loadData();
+                    } catch (err) {
+                      onNotify(err instanceof Error ? err.message : 'Erro ao favoritar.', true);
+                    }
+                  }}
+                  className={`rounded border p-1.5 transition-colors ${
+                    track.isFavorite
+                      ? 'border-rose-800 bg-rose-950/40 text-rose-400'
+                      : 'border-zinc-800 bg-[#0c0d10] text-zinc-500 hover:text-rose-300'
+                  }`}
+                  title={track.isFavorite ? 'Remover dos favoritos' : 'Favoritar'}
+                >
+                  <Heart className={`h-3.5 w-3.5 ${track.isFavorite ? 'fill-current' : ''}`} />
+                </button>
+
                 <button
                   type="button"
                   onClick={() => setEditingClip(track)}

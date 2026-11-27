@@ -239,6 +239,33 @@ export function createGuildsRouter(
     res.json({ state });
   });
 
+  router.post('/:guildId/player/seek', async (req, res) => {
+    const guildId = String(req.params.guildId);
+    const schema = z.object({ positionMs: z.number().int().nonnegative() });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Posição de tempo inválida.' });
+      return;
+    }
+    const result = await hub.dispatchBotCommand(
+      { guildId, type: 'seek', positionMs: parsed.data.positionMs },
+      2000
+    );
+    if (!result.sent || !result.ok) {
+      res.status(result.sent ? 400 : 503).json({
+        error: result.error ?? 'Não foi possível avançar para este tempo.',
+      });
+      return;
+    }
+    res.json({ state: await hub.getGuildState(guildId) });
+  });
+
+  router.get('/:guildId/history', async (req, res) => {
+    const guildId = String(req.params.guildId);
+    const history = await repo.getHistory(guildId, 25);
+    res.json({ history });
+  });
+
   router.post('/:guildId/player/volume', async (req, res) => {
     const guildId = String(req.params.guildId);
     const schema = z.object({
@@ -969,6 +996,65 @@ export function createGuildsRouter(
 
       await hub.pushGuildSnapshotToBot(guildId);
       if ((replace || wasEmpty) && queue[0] && hub.isBotOnline()) {
+        await hub.dispatchBotCommand({ guildId, type: 'play_now', queueItemId: queue[0].id }, 1500);
+      }
+      return hub.broadcastGuildState(guildId);
+    });
+
+    res.json({ state, enqueuedCount: items.length });
+  });
+
+  router.post('/:guildId/playlists/play-favorites', async (req: AuthenticatedRequest, res) => {
+    const guildId = String(req.params.guildId);
+    const tracks = await repo.getLibraryTracks(guildId);
+    const caps = providers.listCapabilities();
+    const canResolve = (src: string) =>
+      caps.some(
+        (c) =>
+          (c.id === src || (src === 'youtube_music' && c.id === 'youtube')) &&
+          c.supportsDirectPlayback
+      );
+
+    const favs = tracks.filter((t) => t.isFavorite && (t.playable || canResolve(t.source)));
+    if (favs.length === 0) {
+      res.status(422).json({
+        error: 'Nenhuma faixa favorita reproduzível encontrada na biblioteca.',
+      });
+      return;
+    }
+
+    const items = favs.map((t) => ({
+      guildId,
+      trackId: t.id,
+      title: t.title,
+      artist: t.artist,
+      coverUrl: t.coverUrl,
+      durationMs: t.durationMs,
+      source: t.source,
+      storageKind: t.storageKind,
+      sourceUrl: t.externalUrl,
+      storagePath: t.storagePath,
+      startMs: t.defaultStartMs,
+      endMs: t.defaultEndMs,
+      requestedByUserId: req.userSession!.userId,
+      requestedByName: req.userSession!.globalName || req.userSession!.username,
+    }));
+
+    const state = await hub.withGuildLock(guildId, async () => {
+      const queue = await repo.replaceQueue(guildId, items);
+      if (queue[0]) {
+        await repo.upsertPlayerSnapshot({
+          guildId,
+          currentQueueItemId: queue[0].id,
+          status: 'buffering',
+          positionMs: queue[0].startMs ?? 0,
+          voiceChannelId: null,
+          voiceChannelName: null,
+          revision: 0,
+        });
+      }
+      await hub.pushGuildSnapshotToBot(guildId);
+      if (queue[0] && hub.isBotOnline()) {
         await hub.dispatchBotCommand({ guildId, type: 'play_now', queueItemId: queue[0].id }, 1500);
       }
       return hub.broadcastGuildState(guildId);

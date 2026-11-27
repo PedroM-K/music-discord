@@ -1,14 +1,20 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
+  Clock,
   Disc3,
+  FileText,
+  Infinity as InfinityIcon,
   Pause,
   Play,
+  Plus,
+  Radio,
   Repeat,
   Repeat1,
   Scissors,
   Shuffle,
   SkipBack,
   SkipForward,
+  SlidersHorizontal,
   Square,
   Volume1,
   Volume2,
@@ -16,7 +22,10 @@ import {
 } from 'lucide-react';
 import {
   formatTimestamp,
+  type AudioFilter,
   type GuildRuntimeState,
+  type LyricsResult,
+  type PlaybackHistoryEntry,
   type RepeatMode,
 } from '@music-discord/shared';
 import { api } from '../lib/api';
@@ -29,6 +38,15 @@ interface PlayerOverviewProps {
   onNotify: (msg: string, isError?: boolean) => void;
   onNavigateQueue: () => void;
 }
+
+const FILTER_OPTIONS: Array<{ id: AudioFilter; label: string }> = [
+  { id: 'off', label: 'Normal' },
+  { id: 'bassboost', label: 'Bass Boost' },
+  { id: 'nightcore', label: 'Nightcore' },
+  { id: 'vaporwave', label: 'Vaporwave' },
+  { id: '8d', label: '8D' },
+  { id: 'karaoke', label: 'Karaoke' },
+];
 
 export function formatUptime(ms: number): string {
   if (!ms || ms <= 0) return '0m';
@@ -52,6 +70,11 @@ export function PlayerOverview({
   onNavigateQueue,
 }: PlayerOverviewProps) {
   const [busy, setBusy] = useState(false);
+  const [listTab, setListTab] = useState<'queue' | 'history'>('queue');
+  const [history, setHistory] = useState<PlaybackHistoryEntry[]>([]);
+  const [showLyrics, setShowLyrics] = useState(false);
+  const [lyricsLoading, setLyricsLoading] = useState(false);
+  const [lyrics, setLyrics] = useState<LyricsResult | null>(null);
 
   const track = state.currentTrack;
   const startMs = track?.startMs ?? 0;
@@ -60,6 +83,15 @@ export function PlayerOverview({
   const relativePosMs = Math.max(0, displayPositionMs - startMs);
   const progressPct =
     spanMs !== null ? Math.min(100, Math.max(0, (relativePosMs / spanMs) * 100)) : 0;
+
+  useEffect(() => {
+    if (listTab === 'history') {
+      api
+        .getHistory(guildId)
+        .then((res) => setHistory(res.history))
+        .catch(() => {});
+    }
+  }, [guildId, listTab, state.currentTrack?.id]);
 
   async function runAction(fn: () => Promise<{ state: GuildRuntimeState }>) {
     setBusy(true);
@@ -77,6 +109,34 @@ export function PlayerOverview({
     if (current === 'off') return 'track';
     if (current === 'track') return 'queue';
     return 'off';
+  }
+
+  async function handleSeekClick(e: React.MouseEvent<HTMLDivElement>) {
+    if (!track || spanMs === null || (state.status !== 'playing' && state.status !== 'paused')) {
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+    const targetMs = Math.round(startMs + ratio * spanMs);
+    await runAction(() => api.seek(guildId, targetMs));
+  }
+
+  async function handleToggleLyrics() {
+    if (showLyrics) {
+      setShowLyrics(false);
+      return;
+    }
+    if (!track) return;
+    setShowLyrics(true);
+    setLyricsLoading(true);
+    try {
+      const res = await api.getLyrics(track.title, track.artist);
+      setLyrics(res.lyrics);
+    } catch {
+      setLyrics(null);
+    } finally {
+      setLyricsLoading(false);
+    }
   }
 
   return (
@@ -101,9 +161,7 @@ export function PlayerOverview({
           <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
             Servidor
           </div>
-          <div className="mt-1 truncate text-sm font-medium text-zinc-100">
-            {state.guildName}
-          </div>
+          <div className="mt-1 truncate text-sm font-medium text-zinc-100">{state.guildName}</div>
         </div>
 
         <div className="rounded-md border border-zinc-800/90 bg-[#13151a] px-3.5 py-3">
@@ -144,16 +202,12 @@ export function PlayerOverview({
       </div>
 
       {/* Main Player Console */}
-      <div className="rounded-lg border border-zinc-800 bg-[#13151a] p-5 sm:p-6">
+      <div className="rounded-lg border border-zinc-800 bg-[#13151a] p-5 sm:p-6 space-y-5">
         <div className="flex flex-col gap-6 lg:flex-row lg:items-center">
           {/* Artwork */}
           <div className="h-32 w-32 shrink-0 overflow-hidden rounded-md border border-zinc-800 bg-[#0c0d10] flex items-center justify-center">
             {track?.coverUrl ? (
-              <img
-                src={track.coverUrl}
-                alt={track.title}
-                className="h-full w-full object-cover"
-              />
+              <img src={track.coverUrl} alt={track.title} className="h-full w-full object-cover" />
             ) : (
               <Disc3
                 className={`h-12 w-12 text-zinc-600 ${
@@ -164,7 +218,7 @@ export function PlayerOverview({
             )}
           </div>
 
-          {/* Track Metadata & Progress */}
+          {/* Track Metadata & Interactive Seek Bar */}
           <div className="min-w-0 flex-1 space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
@@ -194,22 +248,50 @@ export function PlayerOverview({
                 </p>
               </div>
 
-              {track && (track.startMs !== null || track.endMs !== null) && (
-                <div className="flex items-center gap-1.5 rounded border border-blue-900/60 bg-blue-950/30 px-2.5 py-1 font-mono text-xs text-blue-300">
-                  <Scissors className="h-3.5 w-3.5" />
-                  <span>
-                    Trecho: {formatTimestamp(track.startMs ?? 0, true)} →{' '}
-                    {track.endMs !== null ? formatTimestamp(track.endMs, true) : 'fim'}
-                  </span>
-                </div>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {track && (track.startMs !== null || track.endMs !== null) && (
+                  <div className="flex items-center gap-1.5 rounded border border-blue-900/60 bg-blue-950/30 px-2.5 py-1 font-mono text-xs text-blue-300">
+                    <Scissors className="h-3.5 w-3.5" />
+                    <span>
+                      Trecho: {formatTimestamp(track.startMs ?? 0, true)} →{' '}
+                      {track.endMs !== null ? formatTimestamp(track.endMs, true) : 'fim'}
+                    </span>
+                  </div>
+                )}
+                {track && (
+                  <button
+                    type="button"
+                    onClick={handleToggleLyrics}
+                    className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-xs font-medium transition-colors ${
+                      showLyrics
+                        ? 'border-blue-600 bg-blue-600/20 text-blue-300'
+                        : 'border-zinc-700 bg-[#0c0d10] text-zinc-300 hover:bg-zinc-800'
+                    }`}
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                    Letra
+                  </button>
+                )}
+              </div>
             </div>
 
-            {/* Progress Bar */}
+            {/* Interactive Seek Progress Bar */}
             <div className="space-y-1.5">
-              <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-800">
+              <div
+                onClick={handleSeekClick}
+                title={
+                  spanMs !== null
+                    ? 'Clique na barra para avançar ou retroceder na faixa'
+                    : undefined
+                }
+                className={`group relative h-2.5 w-full overflow-hidden rounded-full bg-zinc-800 ${
+                  spanMs !== null && (state.status === 'playing' || state.status === 'paused')
+                    ? 'cursor-pointer'
+                    : ''
+                }`}
+              >
                 <div
-                  className="h-full bg-blue-500 transition-[width] duration-200"
+                  className="h-full bg-blue-500 transition-[width] duration-200 group-hover:bg-blue-400"
                   style={{ width: `${progressPct}%` }}
                 />
               </div>
@@ -227,7 +309,7 @@ export function PlayerOverview({
 
             {/* Transport & Volume */}
             <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   disabled={busy}
@@ -310,8 +392,8 @@ export function PlayerOverview({
                       })
                     )
                   }
-                  title={`Repetição: ${state.repeatMode}`}
-                  className={`flex items-center gap-1 rounded-md border px-2.5 py-2 text-xs font-medium transition-colors ${
+                  title="Alternar modo de loop"
+                  className={`flex items-center gap-1.5 rounded-md border px-2.5 py-2 text-xs font-medium transition-colors ${
                     state.repeatMode !== 'off'
                       ? 'border-blue-600 bg-blue-600/20 text-blue-300'
                       : 'border-zinc-800 bg-[#0c0d10] text-zinc-400 hover:text-zinc-100'
@@ -322,12 +404,14 @@ export function PlayerOverview({
                   ) : (
                     <Repeat className="h-4 w-4" />
                   )}
-                  <span className="hidden sm:inline">
+                  <span>
                     {state.repeatMode === 'off'
-                      ? 'Sem repetição'
+                      ? 'Loop: Off'
                       : state.repeatMode === 'track'
-                        ? 'Repetir faixa'
-                        : 'Repetir fila'}
+                        ? track?.endMs
+                          ? 'Loop Trecho'
+                          : 'Loop Música'
+                        : 'Loop Fila'}
                   </span>
                 </button>
               </div>
@@ -394,54 +478,222 @@ export function PlayerOverview({
           </div>
         </div>
 
+        {/* Audio Filters + 24/7 + Autoplay bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800/80 pt-4">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              Efeitos:
+            </span>
+            {FILTER_OPTIONS.map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  runAction(() => api.updateSettings(guildId, { audioFilter: f.id }))
+                }
+                className={`rounded border px-2.5 py-1 text-xs font-medium transition-colors ${
+                  state.audioFilter === f.id
+                    ? 'border-blue-600 bg-blue-600/20 text-blue-300'
+                    : 'border-zinc-800 bg-[#0c0d10] text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                runAction(() => api.updateSettings(guildId, { autoplay: !state.autoplay }))
+              }
+              title="Adiciona automaticamente faixas relacionadas quando a fila terminar"
+              className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-xs font-medium transition-colors ${
+                state.autoplay
+                  ? 'border-emerald-700 bg-emerald-950/50 text-emerald-300'
+                  : 'border-zinc-800 bg-[#0c0d10] text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <Radio className="h-3.5 w-3.5" />
+              Autoplay
+            </button>
+
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                runAction(() => api.updateSettings(guildId, { stay247: !state.stay247 }))
+              }
+              title="Mantém o bot conectado no canal de voz mesmo quando inativo"
+              className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-xs font-medium transition-colors ${
+                state.stay247
+                  ? 'border-emerald-700 bg-emerald-950/50 text-emerald-300'
+                  : 'border-zinc-800 bg-[#0c0d10] text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <InfinityIcon className="h-3.5 w-3.5" />
+              24/7
+            </button>
+          </div>
+        </div>
+
+        {/* Lyrics Panel */}
+        {showLyrics && (
+          <div className="rounded-md border border-zinc-800 bg-[#0c0d10] p-4 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-zinc-200">
+                Letra — {lyrics?.title || track?.title}
+              </span>
+              <span className="text-[11px] text-zinc-500">Fonte: LRCLIB</span>
+            </div>
+            {lyricsLoading ? (
+              <p className="text-xs text-zinc-500">Buscando letra...</p>
+            ) : lyrics?.found && lyrics.plainLyrics ? (
+              <pre className="max-h-64 overflow-y-auto whitespace-pre-wrap font-sans text-xs leading-relaxed text-zinc-300">
+                {lyrics.plainLyrics}
+              </pre>
+            ) : (
+              <p className="text-xs text-zinc-500">
+                Letra não encontrada para esta faixa.
+              </p>
+            )}
+          </div>
+        )}
+
         {state.lastError && (
-          <div className="mt-4 rounded border border-amber-900/70 bg-amber-950/30 px-3.5 py-2.5 text-xs text-amber-300">
+          <div className="rounded border border-amber-900/70 bg-amber-950/30 px-3.5 py-2.5 text-xs text-amber-300">
             {state.lastError}
           </div>
         )}
       </div>
 
-      {/* Upcoming Queue Summary */}
+      {/* Upcoming Queue + Recent History */}
       <div className="rounded-lg border border-zinc-800 bg-[#13151a]">
-        <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-3.5">
-          <h3 className="text-sm font-semibold text-zinc-100">Próximas na fila</h3>
-          <button
-            type="button"
-            onClick={onNavigateQueue}
-            className="text-xs font-medium text-blue-400 hover:text-blue-300"
-          >
-            Gerenciar fila completa
-          </button>
+        <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-3">
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={() => setListTab('queue')}
+              className={`text-sm font-semibold transition-colors ${
+                listTab === 'queue' ? 'text-zinc-100' : 'text-zinc-500 hover:text-zinc-300'
+              }`}
+            >
+              Próximas na fila ({state.queue.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setListTab('history')}
+              className={`inline-flex items-center gap-1.5 text-sm font-semibold transition-colors ${
+                listTab === 'history' ? 'text-zinc-100' : 'text-zinc-500 hover:text-zinc-300'
+              }`}
+            >
+              <Clock className="h-3.5 w-3.5" />
+              Histórico recente
+            </button>
+          </div>
+          {listTab === 'queue' && (
+            <button
+              type="button"
+              onClick={onNavigateQueue}
+              className="text-xs font-medium text-blue-400 hover:text-blue-300"
+            >
+              Gerenciar fila completa
+            </button>
+          )}
         </div>
 
-        {state.queue.length === 0 ? (
+        {listTab === 'queue' ? (
+          state.queue.length === 0 ? (
+            <div className="px-5 py-8 text-center text-sm text-zinc-500">
+              A fila está vazia no momento.
+            </div>
+          ) : (
+            <div className="divide-y divide-zinc-800/70">
+              {state.queue.slice(0, 5).map((item, idx) => (
+                <div
+                  key={item.id}
+                  className="flex items-center justify-between gap-4 px-5 py-3 hover:bg-zinc-900/40"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="w-5 font-mono text-xs text-zinc-500">
+                      {idx === 0 ? '▶' : idx + 1}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-medium text-zinc-100">{item.title}</div>
+                      <div className="truncate text-xs text-zinc-400">{item.artist}</div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3 font-mono text-xs text-zinc-400">
+                    {(item.startMs !== null || item.endMs !== null) && (
+                      <span className="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[11px] text-blue-300">
+                        {formatTimestamp(item.startMs ?? 0)} →{' '}
+                        {item.endMs !== null ? formatTimestamp(item.endMs) : 'fim'}
+                      </span>
+                    )}
+                    <span>{item.durationMs ? formatTimestamp(item.durationMs) : '--:--'}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )
+        ) : history.length === 0 ? (
           <div className="px-5 py-8 text-center text-sm text-zinc-500">
-            A fila está vazia no momento.
+            Nenhuma música reproduzida recentemente neste servidor.
           </div>
         ) : (
           <div className="divide-y divide-zinc-800/70">
-            {state.queue.slice(0, 5).map((item, idx) => (
+            {history.map((entry) => (
               <div
-                key={item.id}
+                key={entry.id}
                 className="flex items-center justify-between gap-4 px-5 py-3 hover:bg-zinc-900/40"
               >
-                <div className="flex min-w-0 items-center gap-3">
-                  <span className="w-5 font-mono text-xs text-zinc-500">
-                    {idx === 0 ? '▶' : idx + 1}
-                  </span>
-                  <div className="min-w-0">
-                    <div className="truncate text-sm font-medium text-zinc-100">{item.title}</div>
-                    <div className="truncate text-xs text-zinc-400">{item.artist}</div>
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-medium text-zinc-100">
+                    {entry.track.title}
+                  </div>
+                  <div className="truncate text-xs text-zinc-400">
+                    {entry.track.artist} • {new Date(entry.playedAt).toLocaleTimeString('pt-BR')}
                   </div>
                 </div>
-                <div className="flex items-center gap-3 font-mono text-xs text-zinc-400">
-                  {(item.startMs !== null || item.endMs !== null) && (
-                    <span className="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[11px] text-blue-300">
-                      {formatTimestamp(item.startMs ?? 0)} →{' '}
-                      {item.endMs !== null ? formatTimestamp(item.endMs) : 'fim'}
+                <div className="flex items-center gap-2">
+                  {(entry.track.startMs !== null || entry.track.endMs !== null) && (
+                    <span className="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 font-mono text-[11px] text-blue-300">
+                      {formatTimestamp(entry.track.startMs ?? 0)} →{' '}
+                      {entry.track.endMs !== null ? formatTimestamp(entry.track.endMs) : 'fim'}
                     </span>
                   )}
-                  <span>{item.durationMs ? formatTimestamp(item.durationMs) : '--:--'}</span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const res = await api.enqueue(guildId, {
+                          trackId: entry.track.trackId,
+                          title: entry.track.title,
+                          artist: entry.track.artist,
+                          coverUrl: entry.track.coverUrl,
+                          durationMs: entry.track.durationMs,
+                          source: entry.track.source,
+                          storageKind: entry.track.storageKind,
+                          sourceUrl: entry.track.sourceUrl,
+                          storagePath: entry.track.storagePath,
+                          startMs: entry.track.startMs,
+                          endMs: entry.track.endMs,
+                        });
+                        onStateChange(res.state);
+                        onNotify(`"${entry.track.title}" adicionada novamente à fila.`);
+                      } catch (err) {
+                        onNotify(err instanceof Error ? err.message : 'Erro ao reenviar faixa.', true);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded border border-zinc-700 bg-[#0c0d10] px-2.5 py-1 text-xs text-zinc-200 hover:bg-zinc-800"
+                  >
+                    <Plus className="h-3 w-3" />
+                    Reproduzir
+                  </button>
                 </div>
               </div>
             ))}

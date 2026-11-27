@@ -11,6 +11,8 @@ export type StorageKind = 'stored_file' | 'external_reference';
 
 export type RepeatMode = 'off' | 'track' | 'queue';
 
+export type AudioFilter = 'off' | 'bassboost' | 'nightcore' | 'vaporwave' | '8d' | 'karaoke';
+
 export type PlaybackStatus = 'idle' | 'playing' | 'paused' | 'buffering' | 'stopped';
 
 export interface ClipRange {
@@ -35,6 +37,7 @@ export interface LibraryTrack {
   complianceNote: string | null;
   defaultStartMs: number | null;
   defaultEndMs: number | null;
+  isFavorite: boolean;
   addedByUserId: string;
   createdAt: string;
   updatedAt: string;
@@ -91,6 +94,8 @@ export interface GuildSettings {
   repeatMode: RepeatMode;
   shuffle: boolean;
   autoplay: boolean;
+  audioFilter: AudioFilter;
+  stay247: boolean;
   inactivityTimeoutMs: number;
   recoverQueueOnRestart: boolean;
   updatedAt: string;
@@ -123,6 +128,8 @@ export interface GuildRuntimeState {
   repeatMode: RepeatMode;
   shuffle: boolean;
   autoplay: boolean;
+  audioFilter: AudioFilter;
+  stay247: boolean;
   queue: QueueItem[];
   canGoPrevious: boolean;
   uptimeMs: number;
@@ -238,8 +245,23 @@ export type BotCommand =
   | {
       requestId: string;
       guildId: string;
+      type: 'set_filter';
+      filter: AudioFilter;
+    }
+  | {
+      requestId: string;
+      guildId: string;
       type: 'sync_state';
     };
+
+export interface LyricsResult {
+  found: boolean;
+  title: string;
+  artist: string;
+  plainLyrics: string | null;
+  syncedLyrics: string | null;
+  source: string;
+}
 
 export type WsBotInboundMessage =
   | {
@@ -253,7 +275,10 @@ export type WsBotInboundMessage =
     }
   | {
       type: 'bot:guild_state';
-      state: Omit<GuildRuntimeState, 'queue' | 'volume' | 'repeatMode' | 'shuffle' | 'autoplay'> & {
+      state: Omit<
+        GuildRuntimeState,
+        'queue' | 'volume' | 'repeatMode' | 'shuffle' | 'autoplay' | 'audioFilter' | 'stay247'
+      > & {
         guildName?: string;
       };
     }

@@ -75,7 +75,7 @@ export function createAppContext(
       : createStorage(config);
 
   const providers = overrides?.providers ?? new ProviderRegistry(config);
-  const hub = new RealtimeHub(storage.repo, config);
+  const hub = new RealtimeHub(storage.repo, config, providers);
 
   const app = express();
   app.set('trust proxy', 1);

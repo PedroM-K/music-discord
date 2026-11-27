@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { MusicSourceSchema } from '@music-discord/shared';
+import { MusicSourceSchema, type LyricsResult } from '@music-discord/shared';
 import type { ProviderRegistry } from '../providers/registry.js';
 import { requireAuth } from '../security/auth.js';
 
@@ -55,6 +55,77 @@ export function createMusicRouter(providers: ProviderRegistry): Router {
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Erro ao pesquisar músicas.',
+      });
+    }
+  });
+
+  router.get('/lyrics', async (req, res) => {
+    const title = typeof req.query.title === 'string' ? req.query.title.trim() : '';
+    const artist = typeof req.query.artist === 'string' ? req.query.artist.trim() : '';
+    if (!title) {
+      res.status(400).json({ error: 'Informe o título da música.' });
+      return;
+    }
+
+    const cleanTitle = title.replace(/\([^)]*\)|\[[^\]]*\]/g, '').trim() || title;
+    const cleanArtist =
+      artist && !artist.includes('Desconhecido') && !artist.includes('Referência') ? artist : '';
+
+    try {
+      const searchUrl = new URL('https://lrclib.net/api/search');
+      searchUrl.searchParams.set('track_name', cleanTitle);
+      if (cleanArtist) searchUrl.searchParams.set('artist_name', cleanArtist);
+
+      const lrRes = await fetch(searchUrl, { signal: AbortSignal.timeout(8000) });
+      if (!lrRes.ok) {
+        const empty: LyricsResult = {
+          found: false,
+          title,
+          artist,
+          plainLyrics: null,
+          syncedLyrics: null,
+          source: 'lrclib',
+        };
+        res.json({ lyrics: empty });
+        return;
+      }
+
+      const items = (await lrRes.json()) as Array<{
+        trackName?: string;
+        artistName?: string;
+        plainLyrics?: string | null;
+        syncedLyrics?: string | null;
+      }>;
+      const best = items.find((i) => i.plainLyrics || i.syncedLyrics) ?? items[0];
+      const lyrics: LyricsResult = best
+        ? {
+            found: Boolean(best.plainLyrics || best.syncedLyrics),
+            title: best.trackName || title,
+            artist: best.artistName || artist,
+            plainLyrics: best.plainLyrics ?? null,
+            syncedLyrics: best.syncedLyrics ?? null,
+            source: 'lrclib',
+          }
+        : {
+            found: false,
+            title,
+            artist,
+            plainLyrics: null,
+            syncedLyrics: null,
+            source: 'lrclib',
+          };
+
+      res.json({ lyrics });
+    } catch {
+      res.json({
+        lyrics: {
+          found: false,
+          title,
+          artist,
+          plainLyrics: null,
+          syncedLyrics: null,
+          source: 'lrclib',
+        } satisfies LyricsResult,
       });
     }
   });

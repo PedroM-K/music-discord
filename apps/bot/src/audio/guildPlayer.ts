@@ -14,6 +14,7 @@ import {
 } from '@discordjs/voice';
 import { ChannelType, type Guild } from 'discord.js';
 import type {
+  AudioFilter,
   GuildSettings,
   PlaybackStatus,
   QueueItem,
@@ -51,6 +52,8 @@ export class GuildPlayer {
   private currentResource: AudioResource | null = null;
   private currentFfmpeg: ChildProcessWithoutNullStreams | null = null;
   private currentTrack: QueueItem | null = null;
+  private activeInputUrl = '';
+  private activeHeaders: Record<string, string> = {};
   private queue: QueueItem[] = [];
   private settings: GuildSettings;
   private currentAppliedVolume: number;
@@ -78,6 +81,8 @@ export class GuildPlayer {
       repeatMode: 'off',
       shuffle: false,
       autoplay: false,
+      audioFilter: 'off',
+      stay247: false,
       inactivityTimeoutMs: config.defaultInactivityTimeoutMs,
       recoverQueueOnRestart: true,
       updatedAt: new Date().toISOString(),
@@ -149,6 +154,9 @@ export class GuildPlayer {
     this.settings = settings;
     if (prevVol !== settings.volume) {
       this.setVolume(settings.volume, true);
+    }
+    if (settings.stay247) {
+      this.clearInactivityTimer();
     }
     if (!this.currentTrack && currentTrack && this.status === 'idle') {
       this.currentTrack = currentTrack;
@@ -323,16 +331,23 @@ export class GuildPlayer {
     }
 
     this.currentTrack = target;
+    this.activeInputUrl = inputUrl;
+    this.activeHeaders = headers;
+    this.startFfmpegAtPosition(target, target.startMs ?? 0);
+  }
+
+  private startFfmpegAtPosition(target: QueueItem, startPosMs: number): void {
     this.status = 'buffering';
     this.lastError = null;
-    this.clock = new SegmentClock(target.startMs, target.endMs);
+    this.clock = new SegmentClock(startPosMs, target.endMs);
     this.callbacks.onStateChanged(this.guildId);
 
     const ffmpeg = spawnFfmpegPcmStream(this.config.ffmpegPath, {
-      inputUrl,
-      startMs: target.startMs,
+      inputUrl: this.activeInputUrl,
+      startMs: startPosMs,
       endMs: target.endMs,
-      headers,
+      headers: this.activeHeaders,
+      filter: this.settings.audioFilter,
     });
 
     let stderrText = '';
@@ -363,6 +378,30 @@ export class GuildPlayer {
     resource.volume?.setVolumeLogarithmic(this.currentAppliedVolume / 100);
 
     this.player.play(resource);
+  }
+
+  public seek(positionMs: number): void {
+    if (!this.currentTrack || !this.activeInputUrl) {
+      throw new Error('Nenhuma faixa ativa para avançar ou retroceder.');
+    }
+    const minMs = this.currentTrack.startMs ?? 0;
+    const maxMs = this.currentTrack.endMs ?? this.currentTrack.durationMs ?? null;
+    let clamped = Math.max(minMs, Math.round(positionMs));
+    if (maxMs !== null) {
+      clamped = Math.min(Math.max(minMs, maxMs - 500), clamped);
+    }
+    this.cleanupCurrentPlayback(true);
+    this.startFfmpegAtPosition(this.currentTrack, clamped);
+  }
+
+  public setFilter(filter: AudioFilter): void {
+    if (this.settings.audioFilter === filter) return;
+    this.settings.audioFilter = filter;
+    if (this.currentTrack && this.activeInputUrl && (this.status === 'playing' || this.status === 'paused')) {
+      const currentPos = this.clock ? this.clock.getTrackPositionMs() : (this.currentTrack.startMs ?? 0);
+      this.cleanupCurrentPlayback(true);
+      this.startFfmpegAtPosition(this.currentTrack, currentPos);
+    }
   }
 
   public pause(): boolean {
@@ -504,7 +543,7 @@ export class GuildPlayer {
 
   private scheduleInactivityDisconnect(): void {
     this.clearInactivityTimer();
-    if (!this.connectedChannelId) return;
+    if (!this.connectedChannelId || this.settings.stay247) return;
     const timeout = this.settings.inactivityTimeoutMs || this.config.defaultInactivityTimeoutMs;
     this.inactivityTimer = setTimeout(() => {
       if (this.status !== 'playing') {

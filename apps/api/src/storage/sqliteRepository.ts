@@ -25,6 +25,8 @@ function mapSettings(row: Record<string, unknown>): GuildSettings {
     repeatMode: row.repeat_mode as GuildSettings['repeatMode'],
     shuffle: Boolean(row.shuffle),
     autoplay: Boolean(row.autoplay),
+    audioFilter: (row.audio_filter as GuildSettings['audioFilter']) ?? 'off',
+    stay247: Boolean(row.stay_247),
     inactivityTimeoutMs: Number(row.inactivity_timeout_ms),
     recoverQueueOnRestart: Boolean(row.recover_queue_on_restart),
     updatedAt: String(row.updated_at),
@@ -58,6 +60,7 @@ function mapLibraryTrack(row: Record<string, unknown>, playlistIds?: string[]): 
       row.default_end_ms !== null && row.default_end_ms !== undefined
         ? Number(row.default_end_ms)
         : null,
+    isFavorite: Boolean(row.is_favorite),
     addedByUserId: String(row.added_by_user_id),
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
@@ -115,6 +118,8 @@ export class SqliteRepository implements DataRepository {
         repeat_mode TEXT NOT NULL DEFAULT 'off',
         shuffle INTEGER NOT NULL DEFAULT 0,
         autoplay INTEGER NOT NULL DEFAULT 0,
+        audio_filter TEXT NOT NULL DEFAULT 'off',
+        stay_247 INTEGER NOT NULL DEFAULT 0,
         inactivity_timeout_ms INTEGER NOT NULL DEFAULT 300000,
         recover_queue_on_restart INTEGER NOT NULL DEFAULT 1,
         updated_at TEXT NOT NULL
@@ -137,6 +142,7 @@ export class SqliteRepository implements DataRepository {
         compliance_note TEXT,
         default_start_ms INTEGER,
         default_end_ms INTEGER,
+        is_favorite INTEGER NOT NULL DEFAULT 0,
         added_by_user_id TEXT NOT NULL,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
@@ -202,6 +208,17 @@ export class SqliteRepository implements DataRepository {
         updated_at TEXT NOT NULL
       );
     `);
+    for (const ddl of [
+      "ALTER TABLE guild_settings ADD COLUMN audio_filter TEXT NOT NULL DEFAULT 'off'",
+      'ALTER TABLE guild_settings ADD COLUMN stay_247 INTEGER NOT NULL DEFAULT 0',
+      'ALTER TABLE library_tracks ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0',
+    ]) {
+      try {
+        this.db.exec(ddl);
+      } catch {
+        // column already exists
+      }
+    }
   }
 
   async getGuildSettings(guildId: string): Promise<GuildSettings> {
@@ -232,7 +249,7 @@ export class SqliteRepository implements DataRepository {
     this.db
       .prepare(
         `UPDATE guild_settings
-         SET guild_name = ?, volume = ?, repeat_mode = ?, shuffle = ?, autoplay = ?, inactivity_timeout_ms = ?, recover_queue_on_restart = ?, updated_at = ?
+         SET guild_name = ?, volume = ?, repeat_mode = ?, shuffle = ?, autoplay = ?, audio_filter = ?, stay_247 = ?, inactivity_timeout_ms = ?, recover_queue_on_restart = ?, updated_at = ?
          WHERE guild_id = ?`
       )
       .run(
@@ -241,6 +258,8 @@ export class SqliteRepository implements DataRepository {
         patch.repeatMode ?? current.repeatMode,
         (patch.shuffle ?? current.shuffle) ? 1 : 0,
         (patch.autoplay ?? current.autoplay) ? 1 : 0,
+        patch.audioFilter ?? current.audioFilter,
+        (patch.stay247 ?? current.stay247) ? 1 : 0,
         patch.inactivityTimeoutMs ?? current.inactivityTimeoutMs,
         (patch.recoverQueueOnRestart ?? current.recoverQueueOnRestart) ? 1 : 0,
         now,
@@ -479,6 +498,7 @@ export class SqliteRepository implements DataRepository {
       artist?: string;
       defaultStartMs?: number | null;
       defaultEndMs?: number | null;
+      isFavorite?: boolean;
     }
   ): Promise<LibraryTrack | null> {
     const current = await this.getLibraryTrack(guildId, trackId);
@@ -487,7 +507,7 @@ export class SqliteRepository implements DataRepository {
     this.db
       .prepare(
         `UPDATE library_tracks
-         SET title = ?, artist = ?, default_start_ms = ?, default_end_ms = ?, updated_at = ?
+         SET title = ?, artist = ?, default_start_ms = ?, default_end_ms = ?, is_favorite = ?, updated_at = ?
          WHERE guild_id = ? AND id = ?`
       )
       .run(
@@ -495,6 +515,7 @@ export class SqliteRepository implements DataRepository {
         patch.artist ?? current.artist,
         patch.defaultStartMs !== undefined ? patch.defaultStartMs : current.defaultStartMs,
         patch.defaultEndMs !== undefined ? patch.defaultEndMs : current.defaultEndMs,
+        (patch.isFavorite ?? current.isFavorite) ? 1 : 0,
         now,
         guildId,
         trackId
@@ -747,6 +768,18 @@ export class SqliteRepository implements DataRepository {
       track: JSON.parse(String(row.track_payload)) as PlaybackHistoryEntry['track'],
       playedAt: String(row.played_at),
     };
+  }
+
+  async getHistory(guildId: string, limit = 25): Promise<PlaybackHistoryEntry[]> {
+    const rows = this.db
+      .prepare('SELECT * FROM playback_history WHERE guild_id = ? ORDER BY played_at DESC LIMIT ?')
+      .all(guildId, limit) as Record<string, unknown>[];
+    return rows.map((row) => ({
+      id: String(row.id),
+      guildId: String(row.guild_id),
+      track: JSON.parse(String(row.track_payload)) as PlaybackHistoryEntry['track'],
+      playedAt: String(row.played_at),
+    }));
   }
 
   async getHistoryCount(guildId: string): Promise<number> {

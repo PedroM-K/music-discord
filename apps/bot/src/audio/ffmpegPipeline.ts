@@ -1,15 +1,26 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import type { AudioFilter } from '@music-discord/shared';
+
+export const AUDIO_FILTER_MAP: Record<AudioFilter, string | null> = {
+  off: null,
+  bassboost: 'bass=g=8:f=110:w=0.6',
+  nightcore: 'asetrate=48000*1.2,aresample=48000',
+  vaporwave: 'asetrate=48000*0.85,aresample=48000',
+  '8d': 'apulsator=hz=0.125',
+  karaoke: 'stereotools=mlev=0.015625',
+};
 
 export interface FfmpegArgsOptions {
   inputUrl: string;
   startMs?: number | null;
   endMs?: number | null;
   headers?: Record<string, string>;
+  filter?: AudioFilter;
 }
 
 /**
  * Builds deterministic FFmpeg arguments that output raw 48kHz stereo PCM
- * restricted strictly to [startMs, endMs] when configured.
+ * restricted strictly to [startMs, endMs] when configured, with optional audio filter.
  */
 export function buildFfmpegArgs(options: FfmpegArgsOptions): string[] {
   const args: string[] = ['-hide_banner', '-loglevel', 'error'];
@@ -42,6 +53,11 @@ export function buildFfmpegArgs(options: FfmpegArgsOptions): string[] {
   if (options.endMs !== null && options.endMs !== undefined && options.endMs > startMs) {
     const durationSec = (options.endMs - startMs) / 1000;
     args.push('-t', durationSec.toFixed(3));
+  }
+
+  const af = options.filter ? AUDIO_FILTER_MAP[options.filter] : null;
+  if (af) {
+    args.push('-af', af);
   }
 
   args.push('-vn', '-ar', '48000', '-ac', '2', '-f', 's16le', 'pipe:1');

@@ -22,6 +22,8 @@ function mapSettings(row: Record<string, unknown>): GuildSettings {
     repeatMode: (row.repeat_mode as GuildSettings['repeatMode']) ?? 'off',
     shuffle: Boolean(row.shuffle),
     autoplay: Boolean(row.autoplay),
+    audioFilter: (row.audio_filter as GuildSettings['audioFilter']) ?? 'off',
+    stay247: Boolean(row.stay_247),
     inactivityTimeoutMs: Number(row.inactivity_timeout_ms ?? 300000),
     recoverQueueOnRestart: row.recover_queue_on_restart !== false,
     updatedAt: String(row.updated_at ?? new Date().toISOString()),
@@ -55,6 +57,7 @@ function mapLibraryTrack(row: Record<string, unknown>, playlistIds?: string[]): 
       row.default_end_ms !== null && row.default_end_ms !== undefined
         ? Number(row.default_end_ms)
         : null,
+    isFavorite: Boolean(row.is_favorite),
     addedByUserId: String(row.added_by_user_id),
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
@@ -115,6 +118,8 @@ export class SupabaseRepository implements DataRepository {
           repeat_mode: 'off',
           shuffle: false,
           autoplay: false,
+          audio_filter: 'off',
+          stay_247: false,
           inactivity_timeout_ms: this.defaultInactivityMs,
           recover_queue_on_restart: true,
         },
@@ -139,6 +144,8 @@ export class SupabaseRepository implements DataRepository {
       repeat_mode: patch.repeatMode ?? current.repeatMode,
       shuffle: patch.shuffle ?? current.shuffle,
       autoplay: patch.autoplay ?? current.autoplay,
+      audio_filter: patch.audioFilter ?? current.audioFilter,
+      stay_247: patch.stay247 ?? current.stay247,
       inactivity_timeout_ms: patch.inactivityTimeoutMs ?? current.inactivityTimeoutMs,
       recover_queue_on_restart: patch.recoverQueueOnRestart ?? current.recoverQueueOnRestart,
       updated_at: new Date().toISOString(),
@@ -405,6 +412,7 @@ export class SupabaseRepository implements DataRepository {
       artist?: string;
       defaultStartMs?: number | null;
       defaultEndMs?: number | null;
+      isFavorite?: boolean;
     }
   ): Promise<LibraryTrack | null> {
     const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
@@ -412,6 +420,7 @@ export class SupabaseRepository implements DataRepository {
     if (patch.artist !== undefined) updates.artist = patch.artist;
     if (patch.defaultStartMs !== undefined) updates.default_start_ms = patch.defaultStartMs;
     if (patch.defaultEndMs !== undefined) updates.default_end_ms = patch.defaultEndMs;
+    if (patch.isFavorite !== undefined) updates.is_favorite = patch.isFavorite;
 
     const { data, error } = await this.client
       .from('library_tracks')
@@ -729,6 +738,22 @@ export class SupabaseRepository implements DataRepository {
       track: data.track_payload as PlaybackHistoryEntry['track'],
       playedAt: String(data.played_at),
     };
+  }
+
+  async getHistory(guildId: string, limit = 25): Promise<PlaybackHistoryEntry[]> {
+    const { data, error } = await this.client
+      .from('playback_history')
+      .select('*')
+      .eq('guild_id', guildId)
+      .order('played_at', { ascending: false })
+      .limit(limit);
+    if (error) throw error;
+    return (data ?? []).map((row) => ({
+      id: String(row.id),
+      guildId: String(row.guild_id),
+      track: row.track_payload as PlaybackHistoryEntry['track'],
+      playedAt: String(row.played_at),
+    }));
   }
 
   async getHistoryCount(guildId: string): Promise<number> {

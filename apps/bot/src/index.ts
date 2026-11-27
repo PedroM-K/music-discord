@@ -62,6 +62,12 @@ const apiBridge = new ApiBridge(config, {
         case 'set_volume':
           player.setVolume(command.volume, command.gradual ?? true);
           return { ok: true };
+        case 'seek':
+          player.seek(command.positionMs);
+          return { ok: true };
+        case 'set_filter':
+          player.setFilter(command.filter);
+          return { ok: true };
         case 'sync_state':
           pushGuildState(command.guildId);
           return { ok: true };

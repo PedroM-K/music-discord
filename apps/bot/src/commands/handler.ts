@@ -8,6 +8,7 @@ import {
   formatTimestamp,
   parseTimestamp,
   validateClipRange,
+  type AudioFilter,
   type GuildRuntimeState,
   type GuildSettings,
   type ProviderResolveResult,
@@ -63,7 +64,7 @@ export async function handleSlashCommand(
   const cmd = interaction.commandName;
 
   // Read-only commands allowed to any server member
-  if (cmd !== 'queue' && cmd !== 'nowplaying') {
+  if (cmd !== 'queue' && cmd !== 'nowplaying' && cmd !== 'lyrics') {
     const perm = canControlPlayback(member, runtime.connectedVoiceChannelId);
     if (!perm.ok) {
       await interaction.reply({ content: perm.reason!, ephemeral: true });
@@ -376,6 +377,96 @@ export async function handleSlashCommand(
       }
 
       await interaction.reply({ embeds: [embed] });
+      return;
+    }
+
+    case 'seek': {
+      const raw = interaction.options.getString('tempo', true);
+      let ms: number | null = null;
+      try {
+        ms = parseTimestamp(raw);
+      } catch (err) {
+        await interaction.reply({
+          content: err instanceof Error ? err.message : 'Formato de tempo inválido.',
+          ephemeral: true,
+        });
+        return;
+      }
+      if (ms === null) {
+        await interaction.reply({ content: 'Informe um tempo válido (ex: 01:15).', ephemeral: true });
+        return;
+      }
+      player.seek(ms);
+      await interaction.reply(`Posição ajustada para **${formatTimestamp(ms, true)}**.`);
+      return;
+    }
+
+    case 'filter': {
+      const filter = interaction.options.getString('efeito', true) as AudioFilter;
+      await apiBridge.internalRequest(`/api/internal/guilds/${guildId}/settings`, {
+        method: 'PATCH',
+        body: JSON.stringify({ audioFilter: filter }),
+      });
+      player.setFilter(filter);
+      await interaction.reply(`Filtro de áudio definido para: **${filter}**.`);
+      return;
+    }
+
+    case '247': {
+      const { settings } = await apiBridge.internalRequest<{ settings: GuildSettings }>(
+        `/api/internal/guilds/${guildId}/snapshot`
+      );
+      const next = !settings.stay247;
+      await apiBridge.internalRequest(`/api/internal/guilds/${guildId}/settings`, {
+        method: 'PATCH',
+        body: JSON.stringify({ stay247: next }),
+      });
+      await interaction.reply(
+        next
+          ? 'Modo **24/7 ativado**: o bot não desconectará por inatividade.'
+          : 'Modo **24/7 desativado**.'
+      );
+      return;
+    }
+
+    case 'lyrics': {
+      const customQuery = interaction.options.getString('musica');
+      await interaction.deferReply();
+      const { state } = await apiBridge.internalRequest<{ state: GuildRuntimeState }>(
+        `/api/internal/guilds/${guildId}/snapshot`
+      );
+      const title = customQuery || state.currentTrack?.title;
+      const artist = customQuery ? '' : (state.currentTrack?.artist ?? '');
+      if (!title) {
+        await interaction.editReply('Nenhuma música em reprodução. Informe o nome da música no comando.');
+        return;
+      }
+      const cleanTitle = title.replace(/\([^)]*\)|\[[^\]]*\]/g, '').trim() || title;
+      const url = new URL('https://lrclib.net/api/search');
+      url.searchParams.set('track_name', cleanTitle);
+      if (artist && !artist.includes('Desconhecido') && !artist.includes('Referência')) {
+        url.searchParams.set('artist_name', artist);
+      }
+      const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+      const list = res.ok
+        ? ((await res.json()) as Array<{
+            trackName?: string;
+            artistName?: string;
+            plainLyrics?: string | null;
+          }>)
+        : [];
+      const best = list.find((i) => i.plainLyrics);
+      if (!best?.plainLyrics) {
+        await interaction.editReply(`Não encontrei letra disponível para **${cleanTitle}**.`);
+        return;
+      }
+      const excerpt = best.plainLyrics.slice(0, 3900);
+      const embed = new EmbedBuilder()
+        .setTitle(`${best.trackName || cleanTitle} — ${best.artistName || artist}`)
+        .setDescription(excerpt)
+        .setColor(0x3b82f6)
+        .setFooter({ text: 'Fonte: LRCLIB' });
+      await interaction.editReply({ embeds: [embed] });
       return;
     }
   }
