@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: music-discord-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile.api
+    plan: starter # Plano pago obrigatório: plano Free do Render hiberna após 15 min de inatividade
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 4000
+      - key: STORAGE_DRIVER
+        value: supabase
+
+  - type: worker
+    name: music-discord-bot
+    runtime: docker
+    dockerfilePath: ./Dockerfile.bot
+    plan: starter # Worker persistente (não hiberna) para manter voz e Gateway Discord ativos
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: BOT_HEALTH_PORT
+        value: 4001

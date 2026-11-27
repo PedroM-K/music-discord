@@ -1,0 +1,20 @@
+import { loadConfig } from './config.js';
+import { createAppContext } from './app.js';
+
+const config = loadConfig();
+const ctx = createAppContext(config);
+
+ctx.server.listen(config.port, () => {
+  console.log(
+    `[API] Servidor ativo em http://localhost:${config.port} (driver=${config.storageDriver})`
+  );
+});
+
+async function shutdown(signal: string): Promise<void> {
+  console.log(`[API] Recebido ${signal}. Encerrando conexões com segurança...`);
+  await ctx.close();
+  process.exit(0);
+}
+
+process.on('SIGINT', () => void shutdown('SIGINT'));
+process.on('SIGTERM', () => void shutdown('SIGTERM'));

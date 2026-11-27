@@ -1,0 +1,37 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    container_name: music-discord-api
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - PORT=4000
+    ports:
+      - "4000:4000"
+    volumes:
+      - api_data:/app/apps/api/data
+      - api_uploads:/app/apps/api/uploads
+
+  bot:
+    build:
+      context: .
+      dockerfile: Dockerfile.bot
+    container_name: music-discord-bot
+    restart: unless-stopped
+    depends_on:
+      - api
+    env_file:
+      - .env
+    environment:
+      - BOT_API_WS_URL=ws://api:4000/ws/bot
+      - BOT_API_HTTP_URL=http://api:4000
+      - BOT_HEALTH_PORT=4001
+    ports:
+      - "4001:4001"
+
+volumes:
+  api_data:
+  api_uploads:

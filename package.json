@@ -1,0 +1,23 @@
+{
+  "name": "music-discord",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Bot de música para Discord com painel web de controle em tempo real, reprodução de trechos exatos e persistência no Supabase.",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=@music-discord/shared && npm run build --workspace=@music-discord/api && npm run build --workspace=@music-discord/bot && npm run build --workspace=@music-discord/web",
+    "dev:api": "npm run dev --workspace=@music-discord/api",
+    "dev:bot": "npm run dev --workspace=@music-discord/bot",
+    "dev:web": "npm run dev --workspace=@music-discord/web",
+    "start:api": "npm run start --workspace=@music-discord/api",
+    "start:bot": "npm run start --workspace=@music-discord/bot",
+    "test": "npm run test --workspace=@music-discord/shared && npm run test --workspace=@music-discord/api && npm run test --workspace=@music-discord/bot && npm run test --workspace=@music-discord/web",
+    "typecheck": "npm run typecheck --workspace=@music-discord/shared && npm run typecheck --workspace=@music-discord/api && npm run typecheck --workspace=@music-discord/bot && npm run typecheck --workspace=@music-discord/web"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}
