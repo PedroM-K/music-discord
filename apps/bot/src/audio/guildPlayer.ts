@@ -34,6 +34,7 @@ export interface GuildPlayerCallbacks {
     reason: 'ended' | 'segment_ended' | 'error' | 'skipped',
     errorMessage?: string
   ) => void;
+  resolveExternalStreamUrl?: (url: string) => Promise<string | null>;
 }
 
 export class GuildPlayer {
@@ -293,6 +294,25 @@ export class GuildPlayer {
       url.searchParams.set('path', target.storagePath);
       inputUrl = url.toString();
       headers['x-bot-secret'] = this.config.botInternalSecret;
+    } else if (
+      target.storageKind === 'external_reference' &&
+      inputUrl &&
+      (target.source === 'youtube' ||
+        target.source === 'youtube_music' ||
+        target.source === 'soundcloud') &&
+      /(youtube\.com|youtu\.be|soundcloud\.com)/i.test(inputUrl) &&
+      this.callbacks.resolveExternalStreamUrl
+    ) {
+      try {
+        const fresh = await this.callbacks.resolveExternalStreamUrl(inputUrl);
+        if (fresh) inputUrl = fresh;
+      } catch (err) {
+        this.lastError =
+          err instanceof Error ? err.message : 'Falha ao resolver stream da faixa.';
+        this.callbacks.onStateChanged(this.guildId);
+        this.callbacks.onTrackFinished(this.guildId, target.id, 'error', this.lastError);
+        return;
+      }
     }
 
     if (!inputUrl) {

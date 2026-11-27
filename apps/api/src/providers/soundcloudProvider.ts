@@ -1,8 +1,12 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import type { ProviderResolveResult, ProviderSearchResult } from '@music-discord/shared';
 import type { MusicProvider } from './types.js';
 
+const execFileAsync = promisify(execFile);
+
 const SOUNDCLOUD_NOTE =
-  'Configure SOUNDCLOUD_CLIENT_ID no servidor para habilitar pesquisa e reprodução direta autorizada via API v2 do SoundCloud.';
+  'Configure SOUNDCLOUD_CLIENT_ID ou YTDLP_PATH no servidor para habilitar pesquisa e reprodução direta autorizada do SoundCloud.';
 
 export class SoundCloudProvider implements MusicProvider {
   readonly id = 'soundcloud' as const;
@@ -11,11 +15,13 @@ export class SoundCloudProvider implements MusicProvider {
   readonly supportsDirectPlayback: boolean;
 
   private readonly clientId: string;
+  private readonly ytdlpPath: string;
 
-  constructor(clientId: string) {
+  constructor(clientId: string, ytdlpPath = '') {
     this.clientId = clientId;
-    this.supportsSearch = Boolean(clientId);
-    this.supportsDirectPlayback = Boolean(clientId);
+    this.ytdlpPath = ytdlpPath;
+    this.supportsSearch = Boolean(clientId || ytdlpPath);
+    this.supportsDirectPlayback = Boolean(clientId || ytdlpPath);
   }
 
   canHandleUrl(rawUrl: string): boolean {
@@ -32,39 +38,81 @@ export class SoundCloudProvider implements MusicProvider {
   }
 
   async search(query: string, limit = 6): Promise<ProviderSearchResult[]> {
-    if (!this.clientId) return [];
+    if (this.clientId) {
+      const url = new URL('https://api-v2.soundcloud.com/search/tracks');
+      url.searchParams.set('q', query);
+      url.searchParams.set('client_id', this.clientId);
+      url.searchParams.set('limit', String(limit));
 
-    const url = new URL('https://api-v2.soundcloud.com/search/tracks');
-    url.searchParams.set('q', query);
-    url.searchParams.set('client_id', this.clientId);
-    url.searchParams.set('limit', String(limit));
+      const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          collection?: Array<{
+            id: number;
+            title: string;
+            duration?: number;
+            permalink_url: string;
+            artwork_url?: string | null;
+            user?: { username?: string };
+          }>;
+        };
 
-    const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
-    if (!res.ok) return [];
+        return (data.collection ?? []).map((t) => ({
+          externalId: String(t.id),
+          title: t.title,
+          artist: t.user?.username || 'SoundCloud',
+          coverUrl: t.artwork_url ? t.artwork_url.replace('-large.', '-t500x500.') : null,
+          durationMs: t.duration ?? null,
+          source: 'soundcloud',
+          storageKind: 'external_reference',
+          externalUrl: t.permalink_url,
+          playable: true,
+          complianceNote: null,
+        }));
+      }
+    }
 
-    const data = (await res.json()) as {
-      collection?: Array<{
-        id: number;
-        title: string;
+    if (!this.ytdlpPath) return [];
+
+    const { stdout } = await execFileAsync(
+      this.ytdlpPath,
+      [
+        '--flat-playlist',
+        '--dump-single-json',
+        '--no-warnings',
+        '--skip-download',
+        `scsearch${limit}:${query}`,
+      ],
+      { timeout: 15000, maxBuffer: 5 * 1024 * 1024 }
+    );
+
+    const parsed = JSON.parse(stdout) as {
+      entries?: Array<{
+        id?: string;
+        url?: string;
+        webpage_url?: string;
+        title?: string;
+        uploader?: string;
         duration?: number;
-        permalink_url: string;
-        artwork_url?: string | null;
-        user?: { username?: string };
+        thumbnail?: string;
       }>;
     };
 
-    return (data.collection ?? []).map((t) => ({
-      externalId: String(t.id),
-      title: t.title,
-      artist: t.user?.username || 'SoundCloud',
-      coverUrl: t.artwork_url ? t.artwork_url.replace('-large.', '-t500x500.') : null,
-      durationMs: t.duration ?? null,
-      source: 'soundcloud',
-      storageKind: 'external_reference',
-      externalUrl: t.permalink_url,
-      playable: true,
-      complianceNote: 'Resolvido via SoundCloud API v2.',
-    }));
+    return (parsed.entries ?? [])
+      .filter((e) => e.webpage_url || e.url)
+      .map((e) => ({
+        externalId: String(e.id || e.webpage_url || e.url),
+        title: e.title || 'Faixa SoundCloud',
+        artist: e.uploader || 'SoundCloud',
+        coverUrl: e.thumbnail ?? null,
+        durationMs:
+          typeof e.duration === 'number' && e.duration > 0 ? Math.round(e.duration * 1000) : null,
+        source: 'soundcloud',
+        storageKind: 'external_reference',
+        externalUrl: e.webpage_url || e.url!,
+        playable: true,
+        complianceNote: null,
+      }));
   }
 
   async resolveUrl(rawUrl: string): Promise<ProviderResolveResult> {
@@ -91,87 +139,108 @@ export class SoundCloudProvider implements MusicProvider {
       // ignore oEmbed failure
     }
 
-    if (!this.clientId) {
-      return {
-        playable: false,
-        source: 'soundcloud',
-        storageKind: 'external_reference',
-        title,
-        artist,
-        coverUrl,
-        durationMs: null,
-        externalUrl: rawUrl,
-        streamUrl: null,
-        complianceNote: SOUNDCLOUD_NOTE,
-        alternatives: [
-          'Preencha SOUNDCLOUD_CLIENT_ID no .env para resolver streams SoundCloud autorizados.',
-          'Envie um arquivo próprio ou use uma fonte aberta como Audius.',
-        ],
-      };
+    if (this.clientId) {
+      const resolveEndpoint = new URL('https://api-v2.soundcloud.com/resolve');
+      resolveEndpoint.searchParams.set('url', rawUrl);
+      resolveEndpoint.searchParams.set('client_id', this.clientId);
+
+      const res = await fetch(resolveEndpoint, { signal: AbortSignal.timeout(8000) });
+      if (res.ok) {
+        const track = (await res.json()) as {
+          title?: string;
+          duration?: number;
+          artwork_url?: string | null;
+          user?: { username?: string };
+          media?: {
+            transcodings?: Array<{
+              url: string;
+              format?: { protocol?: string };
+            }>;
+          };
+        };
+
+        const progressive = track.media?.transcodings?.find(
+          (t) => t.format?.protocol === 'progressive'
+        );
+        const transcoding = progressive ?? track.media?.transcodings?.[0];
+
+        let streamUrl: string | null = null;
+        if (transcoding?.url) {
+          const streamEndpoint = new URL(transcoding.url);
+          streamEndpoint.searchParams.set('client_id', this.clientId);
+          const streamRes = await fetch(streamEndpoint, { signal: AbortSignal.timeout(8000) });
+          if (streamRes.ok) {
+            const streamJson = (await streamRes.json()) as { url?: string };
+            streamUrl = streamJson.url ?? null;
+          }
+        }
+
+        if (streamUrl) {
+          return {
+            playable: true,
+            source: 'soundcloud',
+            storageKind: 'external_reference',
+            title: track.title || title,
+            artist: track.user?.username || artist,
+            coverUrl: track.artwork_url
+              ? track.artwork_url.replace('-large.', '-t500x500.')
+              : coverUrl,
+            durationMs: track.duration ?? null,
+            externalUrl: rawUrl,
+            streamUrl,
+            complianceNote: null,
+          };
+        }
+      }
     }
 
-    const resolveUrl = new URL('https://api-v2.soundcloud.com/resolve');
-    resolveUrl.searchParams.set('url', rawUrl);
-    resolveUrl.searchParams.set('client_id', this.clientId);
-
-    const res = await fetch(resolveUrl, { signal: AbortSignal.timeout(8000) });
-    if (!res.ok) {
-      return {
-        playable: false,
-        source: 'soundcloud',
-        storageKind: 'external_reference',
-        title,
-        artist,
-        coverUrl,
-        durationMs: null,
-        externalUrl: rawUrl,
-        streamUrl: null,
-        complianceNote: 'Não foi possível resolver esta faixa na API do SoundCloud.',
-      };
-    }
-
-    const track = (await res.json()) as {
-      title?: string;
-      duration?: number;
-      artwork_url?: string | null;
-      user?: { username?: string };
-      media?: {
-        transcodings?: Array<{
-          url: string;
-          format?: { protocol?: string; mime_type?: string };
-        }>;
-      };
-    };
-
-    const progressive = track.media?.transcodings?.find(
-      (t) => t.format?.protocol === 'progressive'
-    );
-    const transcoding = progressive ?? track.media?.transcodings?.[0];
-
-    let streamUrl: string | null = null;
-    if (transcoding?.url) {
-      const streamEndpoint = new URL(transcoding.url);
-      streamEndpoint.searchParams.set('client_id', this.clientId);
-      const streamRes = await fetch(streamEndpoint, { signal: AbortSignal.timeout(8000) });
-      if (streamRes.ok) {
-        const streamJson = (await streamRes.json()) as { url?: string };
-        streamUrl = streamJson.url ?? null;
+    if (this.ytdlpPath) {
+      try {
+        const { stdout } = await execFileAsync(
+          this.ytdlpPath,
+          ['-j', '--no-playlist', '--no-warnings', '-f', 'bestaudio/best', rawUrl],
+          { timeout: 15000, maxBuffer: 5 * 1024 * 1024 }
+        );
+        const info = JSON.parse(stdout) as {
+          title?: string;
+          uploader?: string;
+          thumbnail?: string;
+          duration?: number;
+          url?: string;
+        };
+        if (info.url) {
+          return {
+            playable: true,
+            source: 'soundcloud',
+            storageKind: 'external_reference',
+            title: info.title || title,
+            artist: info.uploader || artist,
+            coverUrl: info.thumbnail || coverUrl,
+            durationMs:
+              typeof info.duration === 'number' && info.duration > 0
+                ? Math.round(info.duration * 1000)
+                : null,
+            externalUrl: rawUrl,
+            streamUrl: info.url,
+            complianceNote: null,
+          };
+        }
+      } catch {
+        // fall through
       }
     }
 
     return {
-      playable: Boolean(streamUrl),
+      playable: false,
       source: 'soundcloud',
       storageKind: 'external_reference',
-      title: track.title || title,
-      artist: track.user?.username || artist,
-      coverUrl: track.artwork_url ? track.artwork_url.replace('-large.', '-t500x500.') : coverUrl,
-      durationMs: track.duration ?? null,
+      title,
+      artist,
+      coverUrl,
+      durationMs: null,
       externalUrl: rawUrl,
-      streamUrl,
-      complianceNote: streamUrl
-        ? 'Stream resolvido via SoundCloud API v2.'
-        : 'Esta faixa do SoundCloud possui restrição de reprodução ou não disponibiliza stream compatível.',
+      streamUrl: null,
+      complianceNote: SOUNDCLOUD_NOTE,
     };
   }
 }

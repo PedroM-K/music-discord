@@ -16,6 +16,7 @@ import {
   validateClipRange,
 } from '@music-discord/shared';
 import type { ApiConfig } from '../config.js';
+import type { ProviderRegistry } from '../providers/registry.js';
 import type { RealtimeHub } from '../realtime/hub.js';
 import { requireGuildAccess, type AuthenticatedRequest } from '../security/auth.js';
 import { validateAudioMagicBytes, type AudioFileStore } from '../storage/fileStorage.js';
@@ -25,9 +26,52 @@ export function createGuildsRouter(
   config: ApiConfig,
   repo: DataRepository,
   fileStore: AudioFileStore,
-  hub: RealtimeHub
+  hub: RealtimeHub,
+  providers: ProviderRegistry
 ): Router {
   const router = Router();
+
+  async function resolveStreamForQueue(
+    source: string,
+    storageKind: 'stored_file' | 'external_reference',
+    rawUrl: string | null
+  ): Promise<{ ok: boolean; streamUrl: string | null; durationMs?: number | null; error?: string }> {
+    if (storageKind === 'stored_file') {
+      return { ok: true, streamUrl: null };
+    }
+    if (source === 'spotify') {
+      return {
+        ok: false,
+        streamUrl: null,
+        error:
+          'Faixas do Spotify são protegidas por DRM e não podem ser reproduzidas diretamente. Use "Buscar versão reproduzível" ou envie um arquivo próprio.',
+      };
+    }
+    if (!rawUrl) {
+      return { ok: false, streamUrl: null, error: 'Esta faixa não possui fonte de áudio reproduzível.' };
+    }
+    if (
+      (source === 'youtube' || source === 'youtube_music' || source === 'soundcloud') &&
+      providers.canHandleExternalWebpage(rawUrl)
+    ) {
+      const resolved = await providers.resolveUrl(rawUrl);
+      if (!resolved.playable || !resolved.streamUrl) {
+        return {
+          ok: false,
+          streamUrl: null,
+          error:
+            resolved.complianceNote ||
+            'Não foi possível resolver o fluxo de áudio desta faixa no momento.',
+        };
+      }
+      return {
+        ok: true,
+        streamUrl: resolved.streamUrl,
+        durationMs: resolved.durationMs,
+      };
+    }
+    return { ok: true, streamUrl: rawUrl };
+  }
 
   const upload = multer({
     storage: multer.memoryStorage(),
@@ -232,19 +276,22 @@ export function createGuildsRouter(
     }
 
     const d = parsed.data;
-    if (d.source === 'spotify') {
-      res.status(422).json({
-        error:
-          'Faixas do Spotify são protegidas por DRM e não podem ser reproduzidas diretamente na fila. Salve na biblioteca como referência ou envie um arquivo de áudio / use uma fonte compatível.',
-      });
+    const resolvedStream = await resolveStreamForQueue(
+      d.source,
+      d.storageKind,
+      d.sourceUrl ?? null
+    );
+    if (!resolvedStream.ok) {
+      res.status(d.source === 'spotify' ? 422 : 400).json({ error: resolvedStream.error });
       return;
     }
-    if (!d.sourceUrl && !d.storagePath) {
+    if (!resolvedStream.streamUrl && !d.storagePath) {
       res.status(400).json({ error: 'Esta faixa não possui fonte de áudio reproduzível.' });
       return;
     }
 
-    const clipCheck = validateClipRange(d.startMs ?? null, d.endMs ?? null, d.durationMs ?? null);
+    const effectiveDurationMs = d.durationMs ?? resolvedStream.durationMs ?? null;
+    const clipCheck = validateClipRange(d.startMs ?? null, d.endMs ?? null, effectiveDurationMs);
     if (!clipCheck.valid) {
       res.status(400).json({ error: clipCheck.error });
       return;
@@ -258,10 +305,10 @@ export function createGuildsRouter(
         title: d.title,
         artist: d.artist,
         coverUrl: d.coverUrl ?? null,
-        durationMs: d.durationMs ?? null,
+        durationMs: effectiveDurationMs,
         source: d.source,
         storageKind: d.storageKind,
-        sourceUrl: d.sourceUrl ?? null,
+        sourceUrl: resolvedStream.streamUrl,
         storagePath: d.storagePath ?? null,
         startMs: clipCheck.startMs,
         endMs: clipCheck.endMs,
@@ -612,12 +659,23 @@ export function createGuildsRouter(
       res.status(404).json({ error: 'Faixa não encontrada na biblioteca.' });
       return;
     }
-    if (!track.playable) {
+
+    const resolvedStream = await resolveStreamForQueue(
+      track.source,
+      track.storageKind,
+      track.externalUrl
+    );
+    if (!resolvedStream.ok && !track.playable) {
       res.status(422).json({
         error:
+          resolvedStream.error ||
           track.complianceNote ||
           'Esta faixa está salva apenas como referência externa e não possui fluxo de áudio reproduzível.',
       });
+      return;
+    }
+    if (!resolvedStream.ok) {
+      res.status(422).json({ error: resolvedStream.error });
       return;
     }
 
@@ -636,7 +694,8 @@ export function createGuildsRouter(
     const endMs =
       parsed.success && parsed.data?.endMs !== undefined ? parsed.data.endMs : track.defaultEndMs;
 
-    const clip = validateClipRange(startMs, endMs, track.durationMs);
+    const effectiveDurationMs = track.durationMs ?? resolvedStream.durationMs ?? null;
+    const clip = validateClipRange(startMs, endMs, effectiveDurationMs);
     if (!clip.valid) {
       res.status(400).json({ error: clip.error });
       return;
@@ -650,10 +709,10 @@ export function createGuildsRouter(
         title: track.title,
         artist: track.artist,
         coverUrl: track.coverUrl,
-        durationMs: track.durationMs,
+        durationMs: effectiveDurationMs,
         source: track.source,
         storageKind: track.storageKind,
-        sourceUrl: track.externalUrl,
+        sourceUrl: resolvedStream.streamUrl,
         storagePath: track.storagePath,
         startMs: clip.startMs,
         endMs: clip.endMs,
@@ -831,7 +890,15 @@ export function createGuildsRouter(
       return;
     }
 
-    const playableTracks = playlist.tracks.filter((pt) => pt.track.playable);
+    const caps = providers.listCapabilities();
+    const canResolveProvider = (src: string) =>
+      caps.some(
+        (c) => (c.id === src || (src === 'youtube_music' && c.id === 'youtube')) && c.supportsDirectPlayback
+      );
+
+    const playableTracks = playlist.tracks.filter(
+      (pt) => pt.track.playable || canResolveProvider(pt.track.source)
+    );
     if (playableTracks.length === 0) {
       res.status(422).json({
         error:

@@ -8,10 +8,22 @@ const execFileAsync = promisify(execFile);
 const YOUTUBE_LIMITATION_NOTE =
   'A reprodução direta do YouTube/YouTube Music depende da configuração opcional de YTDLP_PATH pelo administrador e está sujeita aos Termos de Uso e bloqueios anti-bot de IPs de datacenter. Nunca burle DRM ou autenticação.';
 
+interface YtDlpSearchEntry {
+  id?: string;
+  url?: string;
+  webpage_url?: string;
+  title?: string;
+  uploader?: string;
+  channel?: string;
+  duration?: number;
+  thumbnail?: string;
+  thumbnails?: Array<{ url?: string }>;
+}
+
 export class YouTubeProvider implements MusicProvider {
   readonly id = 'youtube' as const;
   readonly label = 'YouTube / YouTube Music';
-  readonly supportsSearch = true;
+  readonly supportsSearch: boolean;
   readonly supportsDirectPlayback: boolean;
 
   private readonly apiKey: string;
@@ -20,6 +32,7 @@ export class YouTubeProvider implements MusicProvider {
   constructor(apiKey: string, ytdlpPath: string) {
     this.apiKey = apiKey;
     this.ytdlpPath = ytdlpPath;
+    this.supportsSearch = Boolean(apiKey || ytdlpPath);
     this.supportsDirectPlayback = Boolean(ytdlpPath);
   }
 
@@ -48,54 +61,95 @@ export class YouTubeProvider implements MusicProvider {
   }
 
   async search(query: string, limit = 6): Promise<ProviderSearchResult[]> {
-    if (!this.apiKey) {
+    if (this.apiKey) {
+      const url = new URL('https://www.googleapis.com/youtube/v3/search');
+      url.searchParams.set('part', 'snippet');
+      url.searchParams.set('type', 'video');
+      url.searchParams.set('maxResults', String(limit));
+      url.searchParams.set('q', query);
+      url.searchParams.set('key', this.apiKey);
+
+      const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          items?: Array<{
+            id: { videoId?: string };
+            snippet: {
+              title: string;
+              channelTitle: string;
+              thumbnails?: { high?: { url: string }; medium?: { url: string } };
+            };
+          }>;
+        };
+
+        return (data.items ?? [])
+          .filter((i) => i.id.videoId)
+          .map((item) => ({
+            externalId: item.id.videoId!,
+            title: item.snippet.title,
+            artist: item.snippet.channelTitle,
+            coverUrl:
+              item.snippet.thumbnails?.high?.url || item.snippet.thumbnails?.medium?.url || null,
+            durationMs: null,
+            source: 'youtube',
+            storageKind: 'external_reference',
+            externalUrl: `https://www.youtube.com/watch?v=${item.id.videoId}`,
+            playable: Boolean(this.ytdlpPath),
+            complianceNote: this.ytdlpPath ? null : YOUTUBE_LIMITATION_NOTE,
+          }));
+      }
+    }
+
+    if (!this.ytdlpPath) {
       return [];
     }
 
-    const url = new URL('https://www.googleapis.com/youtube/v3/search');
-    url.searchParams.set('part', 'snippet');
-    url.searchParams.set('type', 'video');
-    url.searchParams.set('maxResults', String(limit));
-    url.searchParams.set('q', query);
-    url.searchParams.set('key', this.apiKey);
+    const { stdout } = await execFileAsync(
+      this.ytdlpPath,
+      [
+        '--flat-playlist',
+        '--dump-single-json',
+        '--no-warnings',
+        '--skip-download',
+        `ytsearch${limit}:${query}`,
+      ],
+      { timeout: 15000, maxBuffer: 5 * 1024 * 1024 }
+    );
 
-    const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
-    if (!res.ok) return [];
-
-    const data = (await res.json()) as {
-      items?: Array<{
-        id: { videoId?: string };
-        snippet: {
-          title: string;
-          channelTitle: string;
-          thumbnails?: { high?: { url: string }; medium?: { url: string } };
+    const parsed = JSON.parse(stdout) as { entries?: YtDlpSearchEntry[] };
+    return (parsed.entries ?? [])
+      .filter((e) => e.id || e.url || e.webpage_url)
+      .map((e) => {
+        const videoUrl =
+          e.webpage_url ||
+          (e.url?.startsWith('http')
+            ? e.url
+            : `https://www.youtube.com/watch?v=${e.id}`);
+        const thumb =
+          e.thumbnail ||
+          e.thumbnails?.[e.thumbnails.length - 1]?.url ||
+          (e.id ? `https://i.ytimg.com/vi/${e.id}/hqdefault.jpg` : null);
+        return {
+          externalId: e.id || videoUrl,
+          title: e.title || 'Vídeo do YouTube',
+          artist: e.channel || e.uploader || 'YouTube',
+          coverUrl: thumb,
+          durationMs:
+            typeof e.duration === 'number' && e.duration > 0
+              ? Math.round(e.duration * 1000)
+              : null,
+          source: 'youtube',
+          storageKind: 'external_reference',
+          externalUrl: videoUrl,
+          playable: true,
+          complianceNote: null,
         };
-      }>;
-    };
-
-    return (data.items ?? [])
-      .filter((i) => i.id.videoId)
-      .map((item) => ({
-        externalId: item.id.videoId!,
-        title: item.snippet.title,
-        artist: item.snippet.channelTitle,
-        coverUrl:
-          item.snippet.thumbnails?.high?.url || item.snippet.thumbnails?.medium?.url || null,
-        durationMs: null,
-        source: 'youtube',
-        storageKind: 'external_reference',
-        externalUrl: `https://www.youtube.com/watch?v=${item.id.videoId}`,
-        playable: Boolean(this.ytdlpPath),
-        complianceNote: this.ytdlpPath
-          ? 'Resolução de stream via YTDLP_PATH configurada no servidor.'
-          : YOUTUBE_LIMITATION_NOTE,
-      }));
+      });
   }
 
   async resolveUrl(rawUrl: string): Promise<ProviderResolveResult> {
     const source = this.detectSource(rawUrl);
 
-    // Fetch public metadata via oEmbed
     let title = 'Vídeo do YouTube';
     let artist = 'YouTube';
     let coverUrl: string | null = null;
@@ -115,19 +169,20 @@ export class YouTubeProvider implements MusicProvider {
         coverUrl = meta.thumbnail_url ?? null;
       }
     } catch {
-      // ignore oEmbed failure if ytdlp succeeds below
+      // ignore oEmbed failure
     }
 
     if (this.ytdlpPath) {
       try {
         const { stdout } = await execFileAsync(
           this.ytdlpPath,
-          ['-j', '--no-playlist', '-f', 'bestaudio/best', rawUrl],
-          { timeout: 15000 }
+          ['-j', '--no-playlist', '--no-warnings', '-f', 'bestaudio/best', rawUrl],
+          { timeout: 20000, maxBuffer: 5 * 1024 * 1024 }
         );
         const info = JSON.parse(stdout) as {
           title?: string;
           uploader?: string;
+          channel?: string;
           thumbnail?: string;
           duration?: number;
           url?: string;
@@ -138,7 +193,7 @@ export class YouTubeProvider implements MusicProvider {
             source,
             storageKind: 'external_reference',
             title: info.title || title,
-            artist: info.uploader || artist,
+            artist: info.channel || info.uploader || artist,
             coverUrl: info.thumbnail || coverUrl,
             durationMs:
               typeof info.duration === 'number' && info.duration > 0
@@ -146,7 +201,7 @@ export class YouTubeProvider implements MusicProvider {
                 : null,
             externalUrl: rawUrl,
             streamUrl: info.url,
-            complianceNote: 'Stream público resolvido pelo conector externo configurado.',
+            complianceNote: null,
           };
         }
       } catch (err) {

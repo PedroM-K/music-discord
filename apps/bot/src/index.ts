@@ -106,6 +106,21 @@ function getOrCreatePlayer(guildId: string): GuildPlayer {
         errorMessage,
       });
     },
+    resolveExternalStreamUrl: async (url: string) => {
+      const res = await apiBridge.internalRequest<{
+        mode: 'url';
+        resolved: { playable: boolean; streamUrl: string | null; complianceNote: string | null };
+      }>('/api/internal/providers/resolve-or-search', {
+        method: 'POST',
+        body: JSON.stringify({ query: url }),
+      });
+      if (!res.resolved.playable || !res.resolved.streamUrl) {
+        throw new Error(
+          res.resolved.complianceNote || 'Fonte externa indisponível para reprodução.'
+        );
+      }
+      return res.resolved.streamUrl;
+    },
   });
   players.set(guildId, player);
   return player;

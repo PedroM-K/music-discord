@@ -141,7 +141,7 @@ export class SpotifyProvider implements MusicProvider {
       }
     }
 
-    // Fallback to Spotify public oEmbed (works without API keys for metadata)
+    // Fallback to Spotify public oEmbed + OpenGraph artist extraction (works without API keys)
     const oembedUrl = new URL('https://open.spotify.com/oembed');
     oembedUrl.searchParams.set('url', rawUrl);
     const res = await fetch(oembedUrl, { signal: AbortSignal.timeout(8000) });
@@ -154,12 +154,32 @@ export class SpotifyProvider implements MusicProvider {
       provider_name?: string;
     };
 
+    let artist = 'Spotify (Referência)';
+    try {
+      const pageRes = await fetch(rawUrl, {
+        headers: { 'User-Agent': 'Mozilla/5.0' },
+        signal: AbortSignal.timeout(5000),
+      });
+      if (pageRes.ok) {
+        const html = await pageRes.text();
+        const descMatch = html.match(/property="og:description"\s+content="([^"]+)"/i);
+        if (descMatch?.[1]) {
+          const parts = descMatch[1].split('·').map((s) => s.trim());
+          if (parts[0] && !parts[0].toLowerCase().includes('listen to')) {
+            artist = parts[0];
+          }
+        }
+      }
+    } catch {
+      // ignore metadata scrape fallback
+    }
+
     return {
       playable: false,
       source: 'spotify',
       storageKind: 'external_reference',
       title: oembed.title || 'Faixa do Spotify',
-      artist: 'Spotify (Referência)',
+      artist,
       coverUrl: oembed.thumbnail_url ?? null,
       durationMs: null,
       externalUrl: rawUrl,

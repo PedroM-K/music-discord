@@ -379,13 +379,41 @@ export function AddMusicView({ guildId, onStateChange, onNotify }: AddMusicViewP
             <div className="space-y-1">
               <p>{item.complianceNote}</p>
               {!item.playable && (
-                <button
-                  type="button"
-                  onClick={() => setMode('upload')}
-                  className="font-medium text-blue-400 underline hover:text-blue-300"
-                >
-                  Enviar arquivo de áudio compatível agora
-                </button>
+                <div className="flex flex-wrap items-center gap-3 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const q =
+                        item.artist && !item.artist.includes('Referência')
+                          ? `${item.title} ${item.artist}`
+                          : item.title;
+                      setQueryOrUrl(q);
+                      setSearching(true);
+                      setResolvedUrlResult(null);
+                      setSearchResults([]);
+                      setWarnings([]);
+                      try {
+                        const res = await api.searchMusic(q, 'all');
+                        setSearchResults(res.results.filter((r) => r.playable));
+                        setWarnings(res.warnings);
+                      } catch (err) {
+                        onNotify(err instanceof Error ? err.message : 'Erro ao buscar alternativa.', true);
+                      } finally {
+                        setSearching(false);
+                      }
+                    }}
+                    className="font-medium text-emerald-400 underline hover:text-emerald-300"
+                  >
+                    Buscar versão reproduzível agora
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMode('upload')}
+                    className="font-medium text-blue-400 underline hover:text-blue-300"
+                  >
+                    Enviar arquivo de áudio compatível
+                  </button>
+                </div>
               )}
             </div>
           </div>

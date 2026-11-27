@@ -12,10 +12,10 @@ export class ProviderRegistry {
 
   constructor(config: ApiConfig) {
     this.providers = [
-      new AudiusProvider(),
-      new SpotifyProvider(config.spotifyClientId, config.spotifyClientSecret),
       new YouTubeProvider(config.youtubeApiKey, config.ytdlpPath),
-      new SoundCloudProvider(config.soundcloudClientId),
+      new AudiusProvider(),
+      new SoundCloudProvider(config.soundcloudClientId, config.ytdlpPath),
+      new SpotifyProvider(config.spotifyClientId, config.spotifyClientSecret),
       new DirectUrlProvider(),
     ];
   }
@@ -29,6 +29,10 @@ export class ProviderRegistry {
     }));
   }
 
+  canHandleExternalWebpage(url: string): boolean {
+    return this.providers.some((p) => p.id !== 'direct_url' && p.canHandleUrl(url));
+  }
+
   async resolveUrl(rawUrl: string): Promise<ProviderResolveResult> {
     for (const provider of this.providers) {
       if (provider.canHandleUrl(rawUrl)) {
@@ -36,7 +40,7 @@ export class ProviderRegistry {
       }
     }
     throw new Error(
-      'Link não reconhecido ou fonte não suportada. Use links do Audius, SoundCloud, YouTube, Spotify (referência) ou URL direta de arquivo de áudio (.mp3, .ogg, .wav, .flac, .m4a).'
+      'Link não reconhecido ou fonte não suportada. Use links do YouTube, SoundCloud, Audius, Spotify (referência) ou URL direta de áudio (.mp3, .ogg, .wav, .flac, .m4a).'
     );
   }
 

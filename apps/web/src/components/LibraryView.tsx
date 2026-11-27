@@ -213,7 +213,10 @@ export function LibraryView({ guildId, onStateChange, onNotify }: LibraryViewPro
                     : 'Trecho'}
                 </button>
 
-                {track.playable && (
+                {(track.playable ||
+                  track.source === 'youtube' ||
+                  track.source === 'youtube_music' ||
+                  track.source === 'soundcloud') && (
                   <button
                     type="button"
                     onClick={async () => {

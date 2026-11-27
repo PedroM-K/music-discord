@@ -115,7 +115,7 @@ export function createAppContext(
   app.use(
     '/api/guilds',
     apiLimiter,
-    createGuildsRouter(config, storage.repo, storage.fileStore, hub)
+    createGuildsRouter(config, storage.repo, storage.fileStore, hub, providers)
   );
   app.use(
     '/api/internal',

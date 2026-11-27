@@ -50,7 +50,25 @@ export function createInternalRouter(
 
     const search = await providers.search(q, 'all');
     const playable = search.results.filter((r) => r.playable);
-    res.json({ mode: 'search', results: playable.length > 0 ? playable : search.results });
+    const chosenList = playable.length > 0 ? playable : search.results;
+    if (chosenList[0] && !chosenList[0].streamUrl && chosenList[0].playable) {
+      try {
+        const resolved = await providers.resolveUrl(chosenList[0].externalUrl);
+        if (resolved.streamUrl) {
+          chosenList[0] = {
+            ...chosenList[0],
+            streamUrl: resolved.streamUrl,
+            durationMs: chosenList[0].durationMs ?? resolved.durationMs,
+            coverUrl: chosenList[0].coverUrl ?? resolved.coverUrl,
+            playable: resolved.playable,
+            complianceNote: resolved.complianceNote,
+          };
+        }
+      } catch {
+        // leave result as-is if resolution fails
+      }
+    }
+    res.json({ mode: 'search', results: chosenList });
   });
 
   router.post('/guilds/:guildId/enqueue', async (req, res) => {
