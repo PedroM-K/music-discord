@@ -43,10 +43,10 @@ COPY --from=builder /app/apps/api/dist ./apps/api/dist
 COPY --from=builder /app/apps/web/dist ./apps/web/dist
 COPY --from=builder /app/apps/bot/package.json ./apps/bot/package.json
 COPY --from=builder /app/apps/bot/dist ./apps/bot/dist
-COPY deploy/fly-entrypoint.sh ./deploy/fly-entrypoint.sh
+COPY deploy/entrypoint.sh ./deploy/entrypoint.sh
 
-RUN chmod +x /app/deploy/fly-entrypoint.sh \
+RUN chmod +x /app/deploy/entrypoint.sh \
  && mkdir -p /app/apps/api/data /app/apps/api/uploads
 
-EXPOSE 4000
-CMD ["/bin/sh", "/app/deploy/fly-entrypoint.sh"]
+EXPOSE 10000
+CMD ["/bin/sh", "/app/deploy/entrypoint.sh"]

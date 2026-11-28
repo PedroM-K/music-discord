@@ -85,12 +85,13 @@ export function loadConfig(): ApiConfig {
   const storageDriverRaw = (process.env.STORAGE_DRIVER ?? 'supabase').toLowerCase();
   const storageDriver: StorageDriver =
     storageDriverRaw === 'sqlite' ? 'sqlite' : 'supabase';
+  const renderExternalUrl = (process.env.RENDER_EXTERNAL_URL ?? '').trim().replace(/\/+$/, '');
 
   return {
     nodeEnv: process.env.NODE_ENV ?? 'development',
     port: Number(process.env.PORT ?? 4000),
-    apiUrl: process.env.API_URL ?? 'http://localhost:4000',
-    appUrl: process.env.APP_URL ?? 'http://localhost:5173',
+    apiUrl: process.env.API_URL || renderExternalUrl || 'http://localhost:4000',
+    appUrl: process.env.APP_URL || renderExternalUrl || 'http://localhost:5173',
     sessionSecret:
       process.env.SESSION_SECRET ?? 'dev-only-insecure-session-secret-change-in-production',
     botInternalSecret:
@@ -98,7 +99,10 @@ export function loadConfig(): ApiConfig {
     discordClientId: process.env.DISCORD_CLIENT_ID ?? '',
     discordClientSecret: process.env.DISCORD_CLIENT_SECRET ?? '',
     discordRedirectUri:
-      process.env.DISCORD_REDIRECT_URI ?? 'http://localhost:4000/api/auth/discord/callback',
+      process.env.DISCORD_REDIRECT_URI ||
+      (renderExternalUrl
+        ? `${renderExternalUrl}/api/auth/discord/callback`
+        : 'http://localhost:4000/api/auth/discord/callback'),
     discordBotToken: process.env.DISCORD_BOT_TOKEN ?? '',
     storageDriver,
     supabaseUrl: process.env.SUPABASE_URL ?? '',

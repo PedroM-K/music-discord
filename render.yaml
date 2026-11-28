@@ -1,25 +1,35 @@
 services:
   - type: web
-    name: music-discord-api
+    name: sonora-music
     runtime: docker
-    dockerfilePath: ./Dockerfile.api
-    plan: starter # Plano pago obrigatório: plano Free do Render hiberna após 15 min de inatividade
+    dockerfilePath: ./Dockerfile.all
+    dockerContext: .
+    plan: free # Grátis sem cartão (750h/mês; dorme após 15 min sem acessos HTTP)
     healthCheckPath: /health
     envVars:
       - key: NODE_ENV
         value: production
-      - key: PORT
-        value: 4000
       - key: STORAGE_DRIVER
         value: supabase
-
-  - type: worker
-    name: music-discord-bot
-    runtime: docker
-    dockerfilePath: ./Dockerfile.bot
-    plan: starter # Worker persistente (não hiberna) para manter voz e Gateway Discord ativos
-    envVars:
-      - key: NODE_ENV
-        value: production
-      - key: BOT_HEALTH_PORT
-        value: 4001
+      - key: SUPABASE_STORAGE_BUCKET
+        value: audio-tracks
+      - key: YTDLP_PATH
+        value: /usr/local/bin/yt-dlp
+      - key: FFMPEG_PATH
+        value: ffmpeg
+      - key: FFPROBE_PATH
+        value: ffprobe
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: BOT_INTERNAL_SECRET
+        generateValue: true
+      - key: DISCORD_BOT_TOKEN
+        sync: false
+      - key: DISCORD_CLIENT_ID
+        sync: false
+      - key: DISCORD_CLIENT_SECRET
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false

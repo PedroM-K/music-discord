@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-PORT="${PORT:-4000}"
+PORT="${PORT:-10000}"
 BOT_HEALTH_PORT="${BOT_HEALTH_PORT:-4001}"
 API_PID=""
 BOT_PID=""
@@ -18,10 +18,10 @@ cleanup() {
 
 trap cleanup INT TERM
 
-echo "[Fly] Iniciando servidor API + Painel Web na porta ${PORT}..."
+echo "[Container] Iniciando servidor API + Painel Web na porta ${PORT}..."
 (
   cd /app/apps/api
-  exec node --max-old-space-size=160 dist/index.js
+  PORT="$PORT" exec node --max-old-space-size=160 dist/index.js
 ) &
 API_PID=$!
 
@@ -30,7 +30,7 @@ READY=0
 i=0
 while [ "$i" -lt 30 ]; do
   if ! kill -0 "$API_PID" 2>/dev/null; then
-    echo "[Fly] Processo da API encerrou durante a inicializacao."
+    echo "[Container] Processo da API encerrou durante a inicializacao."
     exit 1
   fi
   if node -e "fetch('http://127.0.0.1:${PORT}/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))" 2>/dev/null; then
@@ -42,12 +42,12 @@ while [ "$i" -lt 30 ]; do
 done
 
 if [ "$READY" -ne 1 ]; then
-  echo "[Fly] Timeout aguardando API responder /health."
+  echo "[Container] Timeout aguardando API responder /health."
   cleanup
   exit 1
 fi
 
-echo "[Fly] Iniciando Bot Discord conectado em ws://127.0.0.1:${PORT}/ws/bot..."
+echo "[Container] Iniciando Bot Discord conectado em ws://127.0.0.1:${PORT}/ws/bot..."
 (
   cd /app/apps/bot
   BOT_API_WS_URL="ws://127.0.0.1:${PORT}/ws/bot" \
@@ -57,15 +57,15 @@ echo "[Fly] Iniciando Bot Discord conectado em ws://127.0.0.1:${PORT}/ws/bot..."
 ) &
 BOT_PID=$!
 
-# Monitora ambos os processos; se algum cair, reinicia o container via Fly
+# Monitora ambos os processos; se algum encerrar, finaliza o container para reinicio limpo
 while true; do
   if ! kill -0 "$API_PID" 2>/dev/null; then
-    echo "[Fly] API encerrou inesperadamente."
+    echo "[Container] API encerrou inesperadamente."
     cleanup
     exit 1
   fi
   if ! kill -0 "$BOT_PID" 2>/dev/null; then
-    echo "[Fly] Bot encerrou inesperadamente."
+    echo "[Container] Bot encerrou inesperadamente."
     cleanup
     exit 1
   fi

@@ -5,9 +5,9 @@ const config = loadConfig();
 assertProductionConfig(config);
 const ctx = createAppContext(config);
 
-ctx.server.listen(config.port, () => {
+ctx.server.listen(config.port, '0.0.0.0', () => {
   console.log(
-    `[API] Servidor ativo em http://localhost:${config.port} (driver=${config.storageDriver})`
+    `[API] Servidor ativo em http://0.0.0.0:${config.port} (driver=${config.storageDriver})`
   );
 });
 

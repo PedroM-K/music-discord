@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import type { UserSession } from '@music-discord/shared';
 import { createAppContext, type AppContext } from '../src/app.js';
-import { assertProductionConfig, type ApiConfig } from '../src/config.js';
+import { assertProductionConfig, loadConfig, type ApiConfig } from '../src/config.js';
 import { buildYtdlpArgs } from '../src/providers/ytdlpHelper.js';
 import { SESSION_COOKIE_NAME, createSessionToken } from '../src/security/auth.js';
 
@@ -389,5 +389,29 @@ describe('Music Discord API integration', () => {
     expect(args).toContain('--js-runtimes');
     expect(args).toContain('node');
     expect(args).toContain('--cookies');
+
+    const prevEnv = {
+      RENDER_EXTERNAL_URL: process.env.RENDER_EXTERNAL_URL,
+      API_URL: process.env.API_URL,
+      APP_URL: process.env.APP_URL,
+      DISCORD_REDIRECT_URI: process.env.DISCORD_REDIRECT_URI,
+    };
+    try {
+      process.env.RENDER_EXTERNAL_URL = 'https://sonora-test.onrender.com/';
+      delete process.env.API_URL;
+      delete process.env.APP_URL;
+      delete process.env.DISCORD_REDIRECT_URI;
+      const loaded = loadConfig();
+      expect(loaded.apiUrl).toBe('https://sonora-test.onrender.com');
+      expect(loaded.appUrl).toBe('https://sonora-test.onrender.com');
+      expect(loaded.discordRedirectUri).toBe(
+        'https://sonora-test.onrender.com/api/auth/discord/callback'
+      );
+    } finally {
+      Object.entries(prevEnv).forEach(([k, v]) => {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      });
+    }
   });
 });
