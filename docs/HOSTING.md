@@ -10,7 +10,8 @@ Por isso, plataformas puramente serverless (Vercel Functions, Cloudflare Workers
 |---|---|---|---|---|
 | **VPS (Hetzner, DigitalOcean, Oracle Cloud, Vultr)** | Sim (total) | Não (processo contínuo via Docker/systemd) | ~US\$ 4 a US\$ 6/mês (ou Oracle Always Free ARM) | **Melhor custo-benefício e estabilidade.** IP fixo, FFmpeg nativo, zero limite de execução. Exige manutenção básica de Linux/Docker. |
 | **Railway** | Sim | Não (enquanto houver créditos) | Hobby: US\$ 5/mês + uso | Deploy direto via `Dockerfile.api` e `Dockerfile.bot`. Rede interna privada (`ws://api.railway.internal:4000/ws/bot`). |
-| **Render Free (sem cartão)** | Sim (com ressalvas de CPU) | **Sim, hiberna após 15 min sem acesso HTTP** | Grátis (750h/mês) | Usa `render.yaml` (`Dockerfile.all`, container único Web + API + Bot). Bom para começar sem cartão. |
+| **Modo Híbrido (Site no Render Free + Bot no seu PC)** | Sim (100% no IP residencial) | Site dorme após 15m sem bot; **com o bot ligado no PC, nunca dorme** | **Grátis sem cartão** | **Melhor equilíbrio para YouTube sem cookies:** `DISABLE_CLOUD_BOT=true` no Render e `iniciar-bot-remoto.bat` no seu PC. |
+| **Render Free (sem cartão)** | Sim (com ressalvas de CPU) | **Sim, hiberna após 15 min sem acesso HTTP** | Grátis (750h/mês) | Usa `render.yaml` (`Dockerfile.all`, container único Web + API + Bot). Sem `YTDLP_COOKIES_B64`, YouTube bloqueia IP do Render. |
 | **Render (Starter+ pago)** | Sim | Não | A partir de US\$ 7/mês | Mesmo `render.yaml` alterando `plan` para `starter` quando quiser 24/7 sem hibernação. |
 | **Fly.io** | Sim | Configurável (`min_machines_running = 1`) | ~US\$ 3 a US\$ 6/mês | Exige cartão na conta para rodar mais de 5 min (franquia grátis de US\$ 5/mês após vincular cartão). |
 

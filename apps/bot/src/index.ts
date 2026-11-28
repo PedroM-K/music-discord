@@ -3,6 +3,11 @@ import { Client, Events, GatewayIntentBits, REST, Routes } from 'discord.js';
 import type { BotCommand } from '@music-discord/shared';
 import { ApiBridge } from './apiBridge.js';
 import { GuildPlayer } from './audio/guildPlayer.js';
+import {
+  canHandleExternalMediaUrl,
+  resolveUrlWithLocalYtdlp,
+  searchYoutubeWithLocalYtdlp,
+} from './audio/localYtdlp.js';
 import { slashCommandDefinitions } from './commands/definitions.js';
 import { handleSlashCommand } from './commands/handler.js';
 import { assertProductionBotConfig, loadBotConfig } from './config.js';
@@ -29,6 +34,17 @@ const initialSnapshotHandled = new Set<string>();
 const apiBridge = new ApiBridge(config, {
   getGuildIds: () => Array.from(client.guilds.cache.keys()),
   getUptimeMs,
+  supportsLocalYtdlp: () => Boolean(config.ytdlpPath),
+  onResolveUrl: async (url: string) => {
+    if (!config.ytdlpPath) {
+      throw new Error('yt-dlp não está disponível localmente no agente do bot.');
+    }
+    return resolveUrlWithLocalYtdlp(config.ytdlpPath, url);
+  },
+  onSearchYoutube: async (query: string, limit = 6) => {
+    if (!config.ytdlpPath) return [];
+    return searchYoutubeWithLocalYtdlp(config.ytdlpPath, query, limit);
+  },
   onGuildSnapshot: async (guildId, queue, settings, currentTrack, voiceChannelId) => {
     const guild = client.guilds.cache.get(guildId);
     if (!guild) return;
@@ -128,6 +144,20 @@ function getOrCreatePlayer(guildId: string): GuildPlayer {
       });
     },
     resolveExternalStreamUrl: async (url: string) => {
+      if (config.ytdlpPath && canHandleExternalMediaUrl(url)) {
+        try {
+          const local = await resolveUrlWithLocalYtdlp(config.ytdlpPath, url);
+          if (local.playable && local.streamUrl) {
+            return local.streamUrl;
+          }
+        } catch (err) {
+          console.warn(
+            `[Bot:${guildId}] Falha no yt-dlp local, tentando fallback da API:`,
+            err instanceof Error ? err.message : err
+          );
+        }
+      }
+
       const res = await apiBridge.internalRequest<{
         mode: 'url';
         resolved: { playable: boolean; streamUrl: string | null; complianceNote: string | null };
@@ -173,6 +203,9 @@ async function registerSlashCommands(): Promise<void> {
 
 client.once(Events.ClientReady, async (readyClient) => {
   console.log(`[Bot] Online como ${readyClient.user.tag} em ${readyClient.guilds.cache.size} servidor(es).`);
+  if (config.ytdlpPath) {
+    console.log(`[Bot] Resolução local de YouTube/SoundCloud ativa via ${config.ytdlpPath}`);
+  }
   await registerSlashCommands();
   for (const guild of readyClient.guilds.cache.values()) {
     getOrCreatePlayer(guild.id);

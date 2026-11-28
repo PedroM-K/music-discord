@@ -7,6 +7,8 @@ import type {
   GuildRuntimeState,
   GuildSettings,
   PlaybackStatus,
+  ProviderResolveResult,
+  ProviderSearchResult,
   QueueItem,
   UserSession,
   VoiceChannelSummary,
@@ -56,6 +58,7 @@ export class RealtimeHub {
   private botConnectedAt: number | null = null;
   private botUptimeMs = 0;
   private botLastHeartbeat = 0;
+  private botSupportsYtdlp = false;
   private botGuildIds = new Set<string>();
 
   private readonly liveByGuild = new Map<string, BotLiveGuildState>();
@@ -66,6 +69,14 @@ export class RealtimeHub {
     string,
     { resolve: (res: { ok: boolean; error?: string }) => void; timer: NodeJS.Timeout }
   >();
+  private readonly pendingBotResolves = new Map<
+    string,
+    { resolve: (res: ProviderResolveResult | null) => void; timer: NodeJS.Timeout }
+  >();
+  private readonly pendingBotSearches = new Map<
+    string,
+    { resolve: (res: ProviderSearchResult[]) => void; timer: NodeJS.Timeout }
+  >();
 
   constructor(repo: DataRepository, config: ApiConfig, providers?: ProviderRegistry) {
     this.repo = repo;
@@ -75,6 +86,10 @@ export class RealtimeHub {
 
   public isBotOnline(): boolean {
     return Boolean(this.botSocket && this.botSocket.readyState === 1);
+  }
+
+  public botSupportsLocalYtdlp(): boolean {
+    return this.isBotOnline() && this.botSupportsYtdlp;
   }
 
   public getBotGuildIds(): Set<string> {
@@ -143,6 +158,17 @@ export class RealtimeHub {
         if (this.botSocket === ws) {
           this.botSocket = null;
           this.botConnectedAt = null;
+          this.botSupportsYtdlp = false;
+          for (const [, p] of this.pendingBotResolves) {
+            clearTimeout(p.timer);
+            p.resolve(null);
+          }
+          this.pendingBotResolves.clear();
+          for (const [, p] of this.pendingBotSearches) {
+            clearTimeout(p.timer);
+            p.resolve([]);
+          }
+          this.pendingBotSearches.clear();
           for (const guildId of this.botGuildIds) {
             this.broadcastGuildState(guildId).catch((err) => {
               console.error('[RealtimeHub] Error broadcasting offline state:', err);
@@ -256,16 +282,67 @@ export class RealtimeHub {
     return { sent: true, ok: ack.ok, error: ack.error };
   }
 
+  public async resolveUrlViaBot(url: string, timeoutMs = 20000): Promise<ProviderResolveResult | null> {
+    if (!this.botSupportsLocalYtdlp()) return null;
+    const requestId = randomUUID();
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.pendingBotResolves.delete(requestId);
+        resolve(null);
+      }, timeoutMs);
+      this.pendingBotResolves.set(requestId, { resolve, timer });
+      this.sendToBot({ type: 'api:resolve_url', requestId, url });
+    });
+  }
+
+  public async searchYoutubeViaBot(
+    query: string,
+    limit = 6,
+    timeoutMs = 15000
+  ): Promise<ProviderSearchResult[]> {
+    if (!this.botSupportsLocalYtdlp()) return [];
+    const requestId = randomUUID();
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.pendingBotSearches.delete(requestId);
+        resolve([]);
+      }, timeoutMs);
+      this.pendingBotSearches.set(requestId, { resolve, timer });
+      this.sendToBot({ type: 'api:search_youtube', requestId, query, limit });
+    });
+  }
+
   private async handleBotMessage(msg: WsBotInboundMessage): Promise<void> {
     if (msg.type === 'bot:hello') {
       this.botUptimeMs = msg.uptimeMs;
       this.botConnectedAt = Date.now();
       this.botLastHeartbeat = Date.now();
+      this.botSupportsYtdlp = Boolean(msg.supportsLocalYtdlp);
       this.botGuildIds = new Set(msg.guildIds);
 
       for (const guildId of msg.guildIds) {
         await this.pushGuildSnapshotToBot(guildId);
         await this.broadcastGuildState(guildId);
+      }
+      return;
+    }
+
+    if (msg.type === 'bot:resolve_url_result') {
+      const pending = this.pendingBotResolves.get(msg.requestId);
+      if (pending) {
+        clearTimeout(pending.timer);
+        this.pendingBotResolves.delete(msg.requestId);
+        pending.resolve(msg.ok && msg.result ? msg.result : null);
+      }
+      return;
+    }
+
+    if (msg.type === 'bot:search_youtube_result') {
+      const pending = this.pendingBotSearches.get(msg.requestId);
+      if (pending) {
+        clearTimeout(pending.timer);
+        this.pendingBotSearches.delete(msg.requestId);
+        pending.resolve(msg.ok && msg.results ? msg.results : []);
       }
       return;
     }

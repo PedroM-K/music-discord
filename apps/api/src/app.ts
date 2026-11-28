@@ -111,7 +111,7 @@ export function createAppContext(
 
   const apiLimiter = createRateLimiter(config.rateLimitWindowMs, config.rateLimitMaxRequests);
   app.use('/api/auth', apiLimiter, createAuthRouter(config, hub));
-  app.use('/api/music', apiLimiter, createMusicRouter(providers));
+  app.use('/api/music', apiLimiter, createMusicRouter(providers, hub, config));
   app.use(
     '/api/guilds',
     apiLimiter,

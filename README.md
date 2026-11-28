@@ -18,11 +18,14 @@ music-discord/
 │   ├── config.toml
 │   └── migrations/0001_initial_schema.sql
 ├── docs/
-│   ├── HOSTING.md       # Comparativo detalhado de Render Free, VPS e Railway
+│   ├── HOSTING.md       # Comparativo detalhado de Render Free, Modo Híbrido, VPS e Railway
 │   └── ORACLE_CLOUD.md  # Passo a passo 24h grátis na Oracle Cloud Always Free
 ├── deploy/
 │   ├── entrypoint.sh    # Supervisor API + Bot para container único (Render/Docker)
 │   └── oracle-setup.sh  # Instalador Docker + firewall + swap para VPS Ubuntu
+├── .env.remote.example  # Configuração de 3 linhas para modo híbrido (Bot no PC + Site no Render)
+├── iniciar-bot-remoto.bat # Inicia o bot no PC conectado ao site do Render (YouTube sem cookies)
+├── iniciar-local.bat    # Inicia Site + API + Bot 100% locais no PC
 ├── Caddyfile            # Proxy reverso HTTPS automático para VPS
 ├── Dockerfile.all       # Container único Web + API + Bot (usado no render.yaml)
 ├── Dockerfile.api

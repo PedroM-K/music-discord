@@ -1,7 +1,9 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { MusicSourceSchema, type LyricsResult } from '@music-discord/shared';
+import type { ApiConfig } from '../config.js';
 import type { ProviderRegistry } from '../providers/registry.js';
+import type { RealtimeHub } from '../realtime/hub.js';
 import { requireAuth } from '../security/auth.js';
 
 const ResolveUrlSchema = z.object({
@@ -13,8 +15,13 @@ const SearchQuerySchema = z.object({
   source: z.union([z.literal('all'), z.literal('open'), MusicSourceSchema]).optional(),
 });
 
-export function createMusicRouter(providers: ProviderRegistry): Router {
+export function createMusicRouter(
+  providers: ProviderRegistry,
+  hub?: RealtimeHub,
+  config?: ApiConfig
+): Router {
   const router = Router();
+  const hasCloudCookies = Boolean(config?.ytdlpCookiesPath || config?.ytdlpCookiesB64);
 
   router.use(requireAuth);
 
@@ -29,8 +36,29 @@ export function createMusicRouter(providers: ProviderRegistry): Router {
       return;
     }
 
+    const url = parsed.data.url;
     try {
-      const result = await providers.resolveUrl(parsed.data.url);
+      const preferBot =
+        Boolean(hub?.botSupportsLocalYtdlp()) &&
+        providers.isYtdlpManagedUrl(url) &&
+        config?.nodeEnv === 'production' &&
+        !hasCloudCookies;
+
+      if (preferBot && hub) {
+        const viaBot = await hub.resolveUrlViaBot(url);
+        if (viaBot?.playable) {
+          res.json({ result: viaBot });
+          return;
+        }
+      }
+
+      let result = await providers.resolveUrl(url);
+      if (!result.playable && hub?.botSupportsLocalYtdlp() && providers.isYtdlpManagedUrl(url)) {
+        const viaBot = await hub.resolveUrlViaBot(url);
+        if (viaBot?.playable) {
+          result = viaBot;
+        }
+      }
       res.json({ result });
     } catch (err) {
       res.status(400).json({
@@ -55,7 +83,22 @@ export function createMusicRouter(providers: ProviderRegistry): Router {
     }
 
     try {
-      const data = await providers.search(parsed.data.q, parsed.data.source);
+      const source = parsed.data.source ?? 'all';
+      const wantsYoutube =
+        source === 'all' || source === 'youtube' || source === 'youtube_music';
+
+      const data = await providers.search(parsed.data.q, source);
+      if (
+        wantsYoutube &&
+        hub?.botSupportsLocalYtdlp() &&
+        !data.results.some((r) => r.source === 'youtube' || r.source === 'youtube_music')
+      ) {
+        const botYt = await hub.searchYoutubeViaBot(parsed.data.q, 6);
+        if (botYt.length > 0) {
+          data.results = [...botYt, ...data.results];
+        }
+      }
+
       res.json(data);
     } catch (err) {
       res.status(500).json({

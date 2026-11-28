@@ -142,6 +142,10 @@ export async function handleSlashCommand(
       } | null = null;
 
       if (lookup.mode === 'url') {
+        const keepRefUrl =
+          lookup.resolved.source === 'youtube' ||
+          lookup.resolved.source === 'youtube_music' ||
+          lookup.resolved.source === 'soundcloud';
         chosen = {
           title: lookup.resolved.title,
           artist: lookup.resolved.artist,
@@ -149,7 +153,9 @@ export async function handleSlashCommand(
           durationMs: lookup.resolved.durationMs,
           source: lookup.resolved.source,
           storageKind: lookup.resolved.storageKind,
-          sourceUrl: lookup.resolved.streamUrl ?? lookup.resolved.externalUrl,
+          sourceUrl: keepRefUrl
+            ? lookup.resolved.externalUrl
+            : (lookup.resolved.streamUrl ?? lookup.resolved.externalUrl),
           playable: lookup.resolved.playable,
           complianceNote: lookup.resolved.complianceNote,
         };
@@ -159,6 +165,10 @@ export async function handleSlashCommand(
           await interaction.editReply(`Nenhum resultado compatível encontrado para "${query}".`);
           return;
         }
+        const keepRefUrl =
+          first.source === 'youtube' ||
+          first.source === 'youtube_music' ||
+          first.source === 'soundcloud';
         chosen = {
           title: first.title,
           artist: first.artist,
@@ -166,7 +176,7 @@ export async function handleSlashCommand(
           durationMs: first.durationMs,
           source: first.source,
           storageKind: first.storageKind,
-          sourceUrl: first.streamUrl ?? first.externalUrl,
+          sourceUrl: keepRefUrl ? first.externalUrl : (first.streamUrl ?? first.externalUrl),
           playable: first.playable,
           complianceNote: first.complianceNote,
         };

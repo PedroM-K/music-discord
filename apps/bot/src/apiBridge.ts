@@ -2,6 +2,8 @@ import WebSocket from 'ws';
 import type {
   BotCommand,
   GuildSettings,
+  ProviderResolveResult,
+  ProviderSearchResult,
   QueueItem,
   WsBotInboundMessage,
   WsBotOutboundMessage,
@@ -11,6 +13,7 @@ import type { BotConfig } from './config.js';
 export interface ApiBridgeHandlers {
   getGuildIds: () => string[];
   getUptimeMs: () => number;
+  supportsLocalYtdlp: () => boolean;
   onGuildSnapshot: (
     guildId: string,
     queue: QueueItem[],
@@ -19,6 +22,8 @@ export interface ApiBridgeHandlers {
     voiceChannelId?: string | null
   ) => Promise<void>;
   onCommand: (command: BotCommand) => Promise<{ ok: boolean; error?: string }>;
+  onResolveUrl?: (url: string) => Promise<ProviderResolveResult>;
+  onSearchYoutube?: (query: string, limit?: number) => Promise<ProviderSearchResult[]>;
 }
 
 export class ApiBridge {
@@ -71,6 +76,7 @@ export class ApiBridge {
         type: 'bot:hello',
         uptimeMs: this.handlers.getUptimeMs(),
         guildIds: this.handlers.getGuildIds(),
+        supportsLocalYtdlp: this.handlers.supportsLocalYtdlp(),
       });
 
       if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
@@ -102,6 +108,58 @@ export class ApiBridge {
             ok: res.ok,
             error: res.error,
           });
+        } else if (msg.type === 'api:resolve_url') {
+          if (!this.handlers.onResolveUrl) {
+            this.send({
+              type: 'bot:resolve_url_result',
+              requestId: msg.requestId,
+              ok: false,
+              error: 'Resolução local indisponível no agente do bot.',
+            });
+            return;
+          }
+          try {
+            const result = await this.handlers.onResolveUrl(msg.url);
+            this.send({
+              type: 'bot:resolve_url_result',
+              requestId: msg.requestId,
+              ok: true,
+              result,
+            });
+          } catch (err) {
+            this.send({
+              type: 'bot:resolve_url_result',
+              requestId: msg.requestId,
+              ok: false,
+              error: err instanceof Error ? err.message : 'Falha ao resolver URL no bot.',
+            });
+          }
+        } else if (msg.type === 'api:search_youtube') {
+          if (!this.handlers.onSearchYoutube) {
+            this.send({
+              type: 'bot:search_youtube_result',
+              requestId: msg.requestId,
+              ok: false,
+              error: 'Pesquisa local indisponível no agente do bot.',
+            });
+            return;
+          }
+          try {
+            const results = await this.handlers.onSearchYoutube(msg.query, msg.limit);
+            this.send({
+              type: 'bot:search_youtube_result',
+              requestId: msg.requestId,
+              ok: true,
+              results,
+            });
+          } catch (err) {
+            this.send({
+              type: 'bot:search_youtube_result',
+              requestId: msg.requestId,
+              ok: false,
+              error: err instanceof Error ? err.message : 'Falha ao pesquisar no YouTube.',
+            });
+          }
         }
       } catch (err) {
         console.error('[ApiBridge] Erro ao processar mensagem da API:', err);
@@ -144,7 +202,7 @@ export class ApiBridge {
         'x-bot-secret': this.config.botInternalSecret,
         ...(init?.headers ?? {}),
       },
-      signal: AbortSignal.timeout(12000),
+      signal: AbortSignal.timeout(30000),
     });
 
     const data = (await res.json().catch(() => ({}))) as T & { error?: string };

@@ -13,7 +13,10 @@ coverage/
 .env
 .env.local
 .env.*.local
+.env.remote
+.env.remote.*
 !.env.example
+!.env.remote.example
 
 # Local development data / uploads
 data/

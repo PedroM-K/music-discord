@@ -8,6 +8,7 @@ import {
   computeGradualVolumeSteps,
   spawnFfmpegPcmStream,
 } from '../src/audio/ffmpegPipeline.js';
+import { canHandleExternalMediaUrl, detectYtdlpPath } from '../src/audio/localYtdlp.js';
 
 describe('bot audio pipeline', () => {
   it('builds ffmpeg args with exact start and end segment duration and audio filter', () => {
@@ -116,5 +117,13 @@ describe('bot audio pipeline', () => {
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it('recognizes external media URLs and handles ytdlp path probing safely', () => {
+    expect(canHandleExternalMediaUrl('https://youtu.be/IzLqCzYqNfQ')).toBe(true);
+    expect(canHandleExternalMediaUrl('https://music.youtube.com/watch?v=abc')).toBe(true);
+    expect(canHandleExternalMediaUrl('https://soundcloud.com/artist/track')).toBe(true);
+    expect(canHandleExternalMediaUrl('https://open.spotify.com/track/123')).toBe(false);
+    expect(typeof detectYtdlpPath('')).toBe('string');
   });
 });

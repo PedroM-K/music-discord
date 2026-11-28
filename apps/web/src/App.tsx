@@ -233,6 +233,12 @@ export function App() {
             </a>
           )}
 
+          {state && !state.botOnline && (
+            <div className="rounded border border-zinc-800 bg-[#0c0d10] px-2.5 py-2 text-[11px] text-zinc-400">
+              Bot offline no momento. Execute <span className="font-mono text-zinc-200">iniciar-bot-remoto.bat</span> no PC para conectar a voz e o YouTube.
+            </div>
+          )}
+
           {state && state.botOnline && (
             <div className="space-y-2 pt-1">
               <label className="block text-[11px] font-medium uppercase tracking-wider text-zinc-500">

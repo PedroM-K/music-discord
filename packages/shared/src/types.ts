@@ -268,6 +268,7 @@ export type WsBotInboundMessage =
       type: 'bot:hello';
       uptimeMs: number;
       guildIds: string[];
+      supportsLocalYtdlp?: boolean;
     }
   | {
       type: 'bot:heartbeat';
@@ -295,6 +296,20 @@ export type WsBotInboundMessage =
       guildId: string;
       ok: boolean;
       error?: string;
+    }
+  | {
+      type: 'bot:resolve_url_result';
+      requestId: string;
+      ok: boolean;
+      result?: ProviderResolveResult;
+      error?: string;
+    }
+  | {
+      type: 'bot:search_youtube_result';
+      requestId: string;
+      ok: boolean;
+      results?: ProviderSearchResult[];
+      error?: string;
     };
 
 export type WsBotOutboundMessage =
@@ -310,6 +325,17 @@ export type WsBotOutboundMessage =
       currentTrack: QueueItem | null;
       voiceChannelId?: string | null;
       revision: number;
+    }
+  | {
+      type: 'api:resolve_url';
+      requestId: string;
+      url: string;
+    }
+  | {
+      type: 'api:search_youtube';
+      requestId: string;
+      query: string;
+      limit?: number;
     };
 
 export type WsClientMessage =

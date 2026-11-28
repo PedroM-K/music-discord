@@ -6,6 +6,12 @@ BOT_HEALTH_PORT="${BOT_HEALTH_PORT:-4001}"
 API_PID=""
 BOT_PID=""
 
+if [ "${DISABLE_CLOUD_BOT:-false}" = "true" ]; then
+  echo "[Container] Modo hibrido ativo (DISABLE_CLOUD_BOT=true): rodando apenas API + Painel Web na nuvem."
+  cd /app/apps/api
+  exec node --max-old-space-size=256 dist/index.js
+fi
+
 cleanup() {
   if [ -n "$BOT_PID" ] && kill -0 "$BOT_PID" 2>/dev/null; then
     kill -TERM "$BOT_PID" 2>/dev/null || true

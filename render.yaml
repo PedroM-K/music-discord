@@ -9,6 +9,8 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: DISABLE_CLOUD_BOT
+        value: "true"
       - key: STORAGE_DRIVER
         value: supabase
       - key: SUPABASE_STORAGE_BUCKET

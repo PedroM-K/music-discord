@@ -35,9 +35,26 @@ export function createInternalRouter(
 
     const q = parsed.data.query.trim();
     const isUrl = /^https?:\/\//i.test(q);
+    const hasCloudCookies = Boolean(config.ytdlpCookiesPath || config.ytdlpCookiesB64);
+    const botYtdlpActive = hub.botSupportsLocalYtdlp();
+
     if (isUrl) {
       try {
-        const resolved = await providers.resolveUrl(q);
+        if (botYtdlpActive && providers.isYtdlpManagedUrl(q) && config.nodeEnv === 'production' && !hasCloudCookies) {
+          const viaBot = await hub.resolveUrlViaBot(q);
+          if (viaBot?.playable) {
+            res.json({ mode: 'url', resolved: viaBot });
+            return;
+          }
+        }
+
+        let resolved = await providers.resolveUrl(q);
+        if (!resolved.playable && botYtdlpActive && providers.isYtdlpManagedUrl(q)) {
+          const viaBot = await hub.resolveUrlViaBot(q);
+          if (viaBot?.playable) {
+            resolved = viaBot;
+          }
+        }
         res.json({ mode: 'url', resolved });
         return;
       } catch (err) {
@@ -49,15 +66,27 @@ export function createInternalRouter(
     }
 
     const search = await providers.search(q, 'all');
+    if (
+      botYtdlpActive &&
+      !search.results.some((r) => r.source === 'youtube' || r.source === 'youtube_music')
+    ) {
+      const botYt = await hub.searchYoutubeViaBot(q, 6);
+      if (botYt.length > 0) {
+        search.results = [...botYt, ...search.results];
+      }
+    }
+
     const playable = search.results.filter((r) => r.playable);
     const chosenList = playable.length > 0 ? playable : search.results;
 
-    // Prioritize open or immediately resolvable streams so /play skips cloud-blocked candidates
-    const orderedCandidates = [
-      ...chosenList.filter((r) => Boolean(r.streamUrl)),
-      ...chosenList.filter((r) => !r.streamUrl && (r.source === 'soundcloud' || r.source === 'audius')),
-      ...chosenList.filter((r) => !r.streamUrl && r.source !== 'soundcloud' && r.source !== 'audius'),
-    ];
+    // Prioritize residential-bot resolution when active, otherwise open streams first
+    const orderedCandidates = botYtdlpActive
+      ? chosenList
+      : [
+          ...chosenList.filter((r) => Boolean(r.streamUrl)),
+          ...chosenList.filter((r) => !r.streamUrl && (r.source === 'soundcloud' || r.source === 'audius')),
+          ...chosenList.filter((r) => !r.streamUrl && r.source !== 'soundcloud' && r.source !== 'audius'),
+        ];
 
     const resolvedResults: typeof chosenList = [];
     for (const candidate of orderedCandidates.slice(0, 6)) {
@@ -67,6 +96,21 @@ export function createInternalRouter(
       }
       if (!candidate.playable) continue;
       try {
+        if (botYtdlpActive && providers.isYtdlpManagedUrl(candidate.externalUrl)) {
+          const viaBot = await hub.resolveUrlViaBot(candidate.externalUrl);
+          if (viaBot?.playable && viaBot.streamUrl) {
+            resolvedResults.push({
+              ...candidate,
+              streamUrl: viaBot.streamUrl,
+              durationMs: candidate.durationMs ?? viaBot.durationMs,
+              coverUrl: candidate.coverUrl ?? viaBot.coverUrl,
+              playable: true,
+              complianceNote: viaBot.complianceNote,
+            });
+            break;
+          }
+        }
+
         const resolved = await providers.resolveUrl(candidate.externalUrl);
         if (resolved.playable && resolved.streamUrl) {
           resolvedResults.push({

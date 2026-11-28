@@ -364,6 +364,50 @@ describe('Music Discord API integration', () => {
     expect(prevRes.body.state.queue[0].startMs).toBe(60000);
     expect(prevRes.body.state.queue[0].endMs).toBe(73000);
 
+    // Verify local-agent RPC resolution bridge (Render API -> connected PC bot -> API)
+    botWs.send(
+      JSON.stringify({
+        type: 'bot:hello',
+        uptimeMs: 1200,
+        guildIds: ['guild-1'],
+        supportsLocalYtdlp: true,
+      })
+    );
+    await new Promise((r) => setTimeout(r, 80));
+
+    botWs.on('message', (raw) => {
+      const m = JSON.parse(raw.toString()) as {
+        type: string;
+        requestId?: string;
+        url?: string;
+      };
+      if (m.type === 'api:resolve_url' && m.requestId) {
+        botWs.send(
+          JSON.stringify({
+            type: 'bot:resolve_url_result',
+            requestId: m.requestId,
+            ok: true,
+            result: {
+              playable: true,
+              source: 'youtube',
+              storageKind: 'external_reference',
+              title: 'Faixa via Agente Local',
+              artist: 'Canal Teste',
+              coverUrl: null,
+              durationMs: 120000,
+              externalUrl: m.url,
+              streamUrl: 'https://cdn.example.com/audio.webm',
+              complianceNote: null,
+            },
+          })
+        );
+      }
+    });
+
+    const resolvedViaBot = await ctx.hub.resolveUrlViaBot('https://youtu.be/IzLqCzYqNfQ');
+    expect(resolvedViaBot?.playable).toBe(true);
+    expect(resolvedViaBot?.title).toBe('Faixa via Agente Local');
+
     botWs.close();
     clientWs.close();
   });

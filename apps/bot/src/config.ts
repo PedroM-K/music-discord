@@ -1,5 +1,19 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import dotenv from 'dotenv';
+import { detectYtdlpPath } from './audio/localYtdlp.js';
+
+if (process.env.BOT_ENV_FILE) {
+  const customEnv = path.resolve(process.cwd(), process.env.BOT_ENV_FILE);
+  if (fs.existsSync(customEnv)) {
+    dotenv.config({ path: customEnv });
+  } else {
+    const rootCustomEnv = path.resolve(process.cwd(), '../../', process.env.BOT_ENV_FILE);
+    if (fs.existsSync(rootCustomEnv)) {
+      dotenv.config({ path: rootCustomEnv });
+    }
+  }
+}
 
 dotenv.config({ path: path.resolve(process.cwd(), '.env') });
 dotenv.config({ path: path.resolve(process.cwd(), '../../.env') });
@@ -14,6 +28,7 @@ export interface BotConfig {
   apiHttpUrl: string;
   healthPort: number;
   ffmpegPath: string;
+  ytdlpPath: string;
   defaultInactivityTimeoutMs: number;
 }
 
@@ -52,6 +67,7 @@ export function loadBotConfig(): BotConfig {
     apiHttpUrl: process.env.BOT_API_HTTP_URL ?? 'http://localhost:4000',
     healthPort: Number(process.env.BOT_HEALTH_PORT ?? 4001),
     ffmpegPath: process.env.FFMPEG_PATH ?? 'ffmpeg',
+    ytdlpPath: detectYtdlpPath(process.env.YTDLP_PATH),
     defaultInactivityTimeoutMs: Number(process.env.INACTIVITY_TIMEOUT_MS ?? 300000),
   };
 }

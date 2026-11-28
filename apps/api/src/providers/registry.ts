@@ -37,6 +37,12 @@ export class ProviderRegistry {
     return this.providers.some((p) => p.id !== 'direct_url' && p.canHandleUrl(url));
   }
 
+  isYtdlpManagedUrl(url: string): boolean {
+    return this.providers.some(
+      (p) => (p.id === 'youtube' || p.id === 'soundcloud') && p.canHandleUrl(url)
+    );
+  }
+
   async resolveUrl(rawUrl: string): Promise<ProviderResolveResult> {
     for (const provider of this.providers) {
       if (provider.canHandleUrl(rawUrl)) {
