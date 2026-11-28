@@ -18,14 +18,18 @@ music-discord/
 │   ├── config.toml
 │   └── migrations/0001_initial_schema.sql
 ├── docs/
+│   ├── FLY_IO.md        # Deploy 24h rápido em container único no Fly.io
 │   ├── HOSTING.md       # Comparativo detalhado de VPS, Railway, Render e Fly.io
 │   └── ORACLE_CLOUD.md  # Passo a passo 24h grátis na Oracle Cloud Always Free
 ├── deploy/
-│   └── oracle-setup.sh  # Instalador Docker + firewall + swap para VPS Ubuntu
+│   ├── fly-entrypoint.sh # Supervisor API + Bot para container único Fly.io
+│   └── oracle-setup.sh   # Instalador Docker + firewall + swap para VPS Ubuntu
 ├── Caddyfile            # Proxy reverso HTTPS automático para produção
 ├── Dockerfile.api
 ├── Dockerfile.bot
+├── Dockerfile.fly
 ├── docker-compose.yml
+├── fly.toml
 ├── railway.toml
 ├── render.yaml
 └── .env.example
