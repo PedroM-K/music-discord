@@ -56,7 +56,7 @@ export function createAuthRouter(config: ApiConfig, hub: RealtimeHub): Router {
       maxAge: 10 * 60 * 1000,
     });
 
-    const authorizeUrl = new URL('https://discord.com/api/oauth2/authorize');
+    const authorizeUrl = new URL('https://discord.com/oauth2/authorize');
     authorizeUrl.searchParams.set('client_id', config.discordClientId);
     authorizeUrl.searchParams.set('redirect_uri', config.discordRedirectUri);
     authorizeUrl.searchParams.set('response_type', 'code');
