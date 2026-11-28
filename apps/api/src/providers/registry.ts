@@ -48,14 +48,18 @@ export class ProviderRegistry {
     );
   }
 
-  async search(query: string, sourceFilter?: MusicSource | 'all'): Promise<{
+  async search(query: string, sourceFilter?: MusicSource | 'all' | 'open'): Promise<{
     results: ProviderSearchResult[];
     warnings: string[];
   }> {
     const targets =
-      sourceFilter && sourceFilter !== 'all'
-        ? this.providers.filter((p) => p.id === sourceFilter && p.supportsSearch)
-        : this.providers.filter((p) => p.supportsSearch);
+      sourceFilter === 'open'
+        ? this.providers.filter(
+            (p) => (p.id === 'audius' || p.id === 'soundcloud') && p.supportsSearch
+          )
+        : sourceFilter && sourceFilter !== 'all'
+          ? this.providers.filter((p) => p.id === sourceFilter && p.supportsSearch)
+          : this.providers.filter((p) => p.supportsSearch);
 
     const warnings: string[] = [];
     const settled = await Promise.allSettled(targets.map((p) => p.search(query, 6)));

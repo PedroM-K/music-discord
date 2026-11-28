@@ -55,7 +55,7 @@ export const api = {
       body: JSON.stringify({ url }),
     }),
 
-  searchMusic: (q: string, source: MusicSource | 'all' = 'all') => {
+  searchMusic: (q: string, source: MusicSource | 'all' | 'open' = 'all') => {
     const params = new URLSearchParams({ q, source });
     return requestJson<{ results: ProviderSearchResult[]; warnings: string[] }>(
       `/api/music/search?${params.toString()}`

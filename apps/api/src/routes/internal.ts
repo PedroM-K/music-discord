@@ -51,24 +51,43 @@ export function createInternalRouter(
     const search = await providers.search(q, 'all');
     const playable = search.results.filter((r) => r.playable);
     const chosenList = playable.length > 0 ? playable : search.results;
-    if (chosenList[0] && !chosenList[0].streamUrl && chosenList[0].playable) {
+
+    // Prioritize open or immediately resolvable streams so /play skips cloud-blocked candidates
+    const orderedCandidates = [
+      ...chosenList.filter((r) => Boolean(r.streamUrl)),
+      ...chosenList.filter((r) => !r.streamUrl && (r.source === 'soundcloud' || r.source === 'audius')),
+      ...chosenList.filter((r) => !r.streamUrl && r.source !== 'soundcloud' && r.source !== 'audius'),
+    ];
+
+    const resolvedResults: typeof chosenList = [];
+    for (const candidate of orderedCandidates.slice(0, 6)) {
+      if (candidate.streamUrl) {
+        resolvedResults.push(candidate);
+        break;
+      }
+      if (!candidate.playable) continue;
       try {
-        const resolved = await providers.resolveUrl(chosenList[0].externalUrl);
-        if (resolved.streamUrl) {
-          chosenList[0] = {
-            ...chosenList[0],
+        const resolved = await providers.resolveUrl(candidate.externalUrl);
+        if (resolved.playable && resolved.streamUrl) {
+          resolvedResults.push({
+            ...candidate,
             streamUrl: resolved.streamUrl,
-            durationMs: chosenList[0].durationMs ?? resolved.durationMs,
-            coverUrl: chosenList[0].coverUrl ?? resolved.coverUrl,
-            playable: resolved.playable,
+            durationMs: candidate.durationMs ?? resolved.durationMs,
+            coverUrl: candidate.coverUrl ?? resolved.coverUrl,
+            playable: true,
             complianceNote: resolved.complianceNote,
-          };
+          });
+          break;
         }
       } catch {
-        // leave result as-is if resolution fails
+        // try next playable provider candidate
       }
     }
-    res.json({ mode: 'search', results: chosenList });
+
+    res.json({
+      mode: 'search',
+      results: resolvedResults.length > 0 ? resolvedResults : chosenList,
+    });
   });
 
   router.post('/guilds/:guildId/enqueue', async (req, res) => {

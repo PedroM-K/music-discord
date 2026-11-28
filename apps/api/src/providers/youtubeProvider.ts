@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { MusicSource, ProviderResolveResult, ProviderSearchResult } from '@music-discord/shared';
 import type { MusicProvider } from './types.js';
-import { buildYtdlpArgs, type YtdlpOptions } from './ytdlpHelper.js';
+import { buildYtdlpArgs, sanitizeYtdlpError, type YtdlpOptions } from './ytdlpHelper.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -214,7 +214,7 @@ export class YouTubeProvider implements MusicProvider {
           };
         }
       } catch (err) {
-        const detail = err instanceof Error ? err.message : 'Falha na resolução externa.';
+        const cleanDetail = sanitizeYtdlpError(err, 'YouTube');
         return {
           playable: false,
           source,
@@ -225,10 +225,10 @@ export class YouTubeProvider implements MusicProvider {
           durationMs: null,
           externalUrl: rawUrl,
           streamUrl: null,
-          complianceNote: `Não foi possível obter fluxo de áudio permitido (${detail}). ${YOUTUBE_LIMITATION_NOTE}`,
+          complianceNote: cleanDetail,
           alternatives: [
+            'Busque uma alternativa reproduzível no SoundCloud ou Audius.',
             'Envie um arquivo de áudio próprio (MP3, WAV, OGG, FLAC, M4A).',
-            'Use uma fonte com API aberta compatível (Audius ou URL direta).',
           ],
         };
       }

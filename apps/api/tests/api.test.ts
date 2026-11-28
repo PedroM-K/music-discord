@@ -7,7 +7,7 @@ import { WebSocket } from 'ws';
 import type { UserSession } from '@music-discord/shared';
 import { createAppContext, type AppContext } from '../src/app.js';
 import { assertProductionConfig, loadConfig, type ApiConfig } from '../src/config.js';
-import { buildYtdlpArgs } from '../src/providers/ytdlpHelper.js';
+import { buildYtdlpArgs, sanitizeYtdlpError } from '../src/providers/ytdlpHelper.js';
 import { SESSION_COOKIE_NAME, createSessionToken } from '../src/security/auth.js';
 
 function makeTestConfig(tmpDir: string): ApiConfig {
@@ -389,6 +389,13 @@ describe('Music Discord API integration', () => {
     expect(args).toContain('--js-runtimes');
     expect(args).toContain('node');
     expect(args).toContain('--cookies');
+
+    const friendly = sanitizeYtdlpError(
+      new Error("Command failed: /usr/local/bin/yt-dlp ERROR: [youtube] xyz: Sign in to confirm you're not a bot."),
+      'YouTube'
+    );
+    expect(friendly).toContain('bloqueou a extração automática');
+    expect(friendly).not.toContain('/usr/local/bin/yt-dlp');
 
     const prevEnv = {
       RENDER_EXTERNAL_URL: process.env.RENDER_EXTERNAL_URL,

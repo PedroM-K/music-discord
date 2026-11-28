@@ -43,3 +43,25 @@ export function buildYtdlpArgs(baseArgs: string[], options?: YtdlpOptions): stri
   }
   return [...args, ...baseArgs];
 }
+
+/**
+ * Converts verbose yt-dlp CLI failures into concise user-facing guidance without leaking shell flags.
+ */
+export function sanitizeYtdlpError(err: unknown, providerLabel = 'YouTube'): string {
+  const raw = err instanceof Error ? err.message : String(err ?? '');
+  const lower = raw.toLowerCase();
+
+  if (lower.includes('not a bot') || lower.includes('sign in') || lower.includes('cookies')) {
+    return `O ${providerLabel} bloqueou a extração automática pelo IP do servidor na nuvem. Busque uma alternativa no SoundCloud/Audius, envie um arquivo de áudio ou configure YTDLP_COOKIES_B64.`;
+  }
+
+  if (lower.includes('unavailable') || lower.includes('private video')) {
+    return `Este vídeo ou faixa está indisponível ou privado no ${providerLabel}.`;
+  }
+
+  if (lower.includes('command failed')) {
+    return `Não foi possível extrair o fluxo de áudio do ${providerLabel} neste servidor.`;
+  }
+
+  return raw.slice(0, 180) || `Falha na extração externa do ${providerLabel}.`;
+}

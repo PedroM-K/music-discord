@@ -400,7 +400,13 @@ export class RealtimeHub {
                 finishedItem.artist && !finishedItem.artist.includes('Desconhecido')
                   ? `${finishedItem.artist} music`
                   : finishedItem.title;
-              const { results } = await this.providers.search(searchQuery, 'all');
+              const autoplaySource =
+                this.config.nodeEnv === 'production' &&
+                !this.config.ytdlpCookiesPath &&
+                !this.config.ytdlpCookiesB64
+                  ? 'open'
+                  : 'all';
+              const { results } = await this.providers.search(searchQuery, autoplaySource);
               const candidate = results.find(
                 (r) =>
                   r.playable &&

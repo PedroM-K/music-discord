@@ -30,7 +30,7 @@ interface AddMusicViewProps {
 export function AddMusicView({ guildId, onStateChange, onNotify }: AddMusicViewProps) {
   const [mode, setMode] = useState<'link_search' | 'upload'>('link_search');
   const [queryOrUrl, setQueryOrUrl] = useState('');
-  const [sourceFilter, setSourceFilter] = useState<MusicSource | 'all'>('all');
+  const [sourceFilter, setSourceFilter] = useState<MusicSource | 'all' | 'open'>('all');
   const [searching, setSearching] = useState(false);
 
   const [resolvedUrlResult, setResolvedUrlResult] = useState<ProviderResolveResult | null>(null);
@@ -366,7 +366,7 @@ export function AddMusicView({ guildId, onStateChange, onNotify }: AddMusicViewP
                       setSearchResults([]);
                       setWarnings([]);
                       try {
-                        const res = await api.searchMusic(q, 'all');
+                        const res = await api.searchMusic(q, 'open');
                         setSearchResults(res.results.filter((r) => r.playable));
                         setWarnings(res.warnings);
                       } catch (err) {
@@ -451,10 +451,11 @@ export function AddMusicView({ guildId, onStateChange, onNotify }: AddMusicViewP
 
               <select
                 value={sourceFilter}
-                onChange={(e) => setSourceFilter(e.target.value as MusicSource | 'all')}
+                onChange={(e) => setSourceFilter(e.target.value as MusicSource | 'all' | 'open')}
                 className="rounded-md border border-zinc-700 bg-[#0c0d10] px-3 py-2 text-sm text-zinc-200 focus:border-blue-500 focus:outline-none"
               >
                 <option value="all">Todas as fontes</option>
+                <option value="open">Fontes abertas (SoundCloud + Audius)</option>
                 <option value="audius">Audius (Aberto)</option>
                 <option value="soundcloud">SoundCloud</option>
                 <option value="youtube">YouTube</option>

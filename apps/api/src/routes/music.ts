@@ -10,7 +10,7 @@ const ResolveUrlSchema = z.object({
 
 const SearchQuerySchema = z.object({
   q: z.string().min(1).max(200),
-  source: z.union([z.literal('all'), MusicSourceSchema]).optional(),
+  source: z.union([z.literal('all'), z.literal('open'), MusicSourceSchema]).optional(),
 });
 
 export function createMusicRouter(providers: ProviderRegistry): Router {
@@ -42,7 +42,12 @@ export function createMusicRouter(providers: ProviderRegistry): Router {
   router.get('/search', async (req, res) => {
     const parsed = SearchQuerySchema.safeParse({
       q: typeof req.query.q === 'string' ? req.query.q : '',
-      source: typeof req.query.source === 'string' ? req.query.source : 'all',
+      source:
+        req.query.source === 'open' || req.query.source === 'all'
+          ? req.query.source
+          : typeof req.query.source === 'string'
+            ? req.query.source
+            : 'all',
     });
     if (!parsed.success) {
       res.status(400).json({ error: 'Informe um termo de pesquisa válido.' });

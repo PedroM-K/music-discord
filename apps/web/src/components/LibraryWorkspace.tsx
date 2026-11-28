@@ -31,6 +31,7 @@ import {
   SlidersHorizontal,
   Square,
   Trash2,
+  Upload,
   Volume1,
   Volume2,
   VolumeX,
@@ -44,6 +45,7 @@ import {
   type PlaybackHistoryEntry,
   type Playlist,
   type PlaylistTrack,
+  type ProviderSearchResult,
   type RepeatMode,
 } from '@music-discord/shared';
 import { api } from '../lib/api';
@@ -107,6 +109,11 @@ export function LibraryWorkspace({
   const [lyricsLoading, setLyricsLoading] = useState(false);
   const [lyrics, setLyrics] = useState<LyricsResult | null>(null);
   const [showUpNext, setShowUpNext] = useState(false);
+
+  // Playback recovery states (open alternative lookup when external stream fails)
+  const [altQuery, setAltQuery] = useState('');
+  const [altSearching, setAltSearching] = useState(false);
+  const [altResults, setAltResults] = useState<ProviderSearchResult[]>([]);
 
   // Library & Playlists states
   const [tracks, setTracks] = useState<LibraryTrack[]>([]);
@@ -272,12 +279,75 @@ export function LibraryWorkspace({
 
   const playlistNameMap = new Map(playlists.map((p) => [p.id, p.name]));
 
+  useEffect(() => {
+    if (!state.lastError) {
+      setAltResults([]);
+    } else if (state.currentTrack?.title) {
+      setAltQuery((prev) => prev || state.currentTrack?.title || '');
+    }
+  }, [state.lastError, state.currentTrack?.title]);
+
+  async function handleSearchOpenAlternatives(overrideQuery?: string) {
+    const q = (overrideQuery ?? altQuery).trim();
+    if (!q) return;
+    setAltSearching(true);
+    try {
+      const res = await api.searchMusic(q, 'open');
+      setAltResults(res.results.filter((r) => r.playable).slice(0, 5));
+      if (res.results.filter((r) => r.playable).length === 0) {
+        onNotify('Nenhuma alternativa reproduzível encontrada no SoundCloud/Audius. Tente simplificar o nome ou enviar um arquivo MP3/M4A.', true);
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erro ao buscar alternativas.', true);
+    } finally {
+      setAltSearching(false);
+    }
+  }
+
+  async function handleSaveAndPlayAlternative(item: ProviderSearchResult) {
+    setBusy(true);
+    try {
+      const saved = await api.addLibraryReference(guildId, {
+        title: item.title,
+        artist: item.artist,
+        coverUrl: item.coverUrl,
+        durationMs: item.durationMs,
+        source: item.source,
+        storageKind: item.storageKind,
+        externalUrl: item.streamUrl || item.externalUrl,
+        playable: true,
+        complianceNote: item.complianceNote,
+      });
+      const queued = await api.enqueue(guildId, {
+        trackId: saved.track.id,
+        title: saved.track.title,
+        artist: saved.track.artist,
+        coverUrl: saved.track.coverUrl,
+        durationMs: saved.track.durationMs,
+        source: saved.track.source,
+        storageKind: saved.track.storageKind,
+        sourceUrl: item.streamUrl || saved.track.externalUrl,
+        playNow: true,
+      });
+      onStateChange(queued.state);
+      setAltResults([]);
+      onNotify(`"${saved.track.title}" salva e reproduzindo via ${item.source}.`);
+      void loadData();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erro ao reproduzir alternativa.', true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handlePlayFromLibrary(startTrack?: LibraryTrack, shuffle = false) {
     const playable = filteredTracks.filter(isPlayableTrack);
     if (playable.length === 0) {
       onNotify('Nenhuma música reproduzível nesta lista.', true);
       return;
     }
+    const chosenTitle = startTrack?.title ?? playable[0]?.title;
+    if (chosenTitle) setAltQuery(chosenTitle);
     try {
       const res = await api.playLibraryTracks(guildId, {
         trackIds: playable.map((t) => t.id),
@@ -950,8 +1020,63 @@ export function LibraryWorkspace({
         )}
 
         {state.lastError && (
-          <div className="rounded border border-amber-900/70 bg-amber-950/30 px-3.5 py-2.5 text-xs text-amber-300">
-            {state.lastError}
+          <div className="rounded border border-amber-900/70 bg-amber-950/30 p-3.5 text-xs text-amber-200 space-y-2.5">
+            <div className="leading-relaxed">{state.lastError}</div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={altQuery}
+                onChange={(e) => setAltQuery(e.target.value)}
+                placeholder="Nome da música para buscar alternativa aberta..."
+                className="min-w-[200px] flex-1 rounded border border-amber-900/60 bg-[#0c0d10] px-2.5 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500"
+              />
+              <button
+                type="button"
+                disabled={altSearching || !altQuery.trim()}
+                onClick={() => void handleSearchOpenAlternatives(altQuery)}
+                className="inline-flex items-center gap-1.5 rounded bg-emerald-600 px-3 py-1.5 font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+              >
+                <Search className="h-3.5 w-3.5" />
+                {altSearching ? 'Buscando...' : 'Buscar no SoundCloud / Audius'}
+              </button>
+              <button
+                type="button"
+                onClick={onGoAddMusic}
+                className="inline-flex items-center gap-1.5 rounded border border-zinc-700 bg-[#0c0d10] px-2.5 py-1.5 text-zinc-200 hover:bg-zinc-800"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                Enviar arquivo
+              </button>
+            </div>
+
+            {altResults.length > 0 && (
+              <div className="divide-y divide-zinc-800 rounded border border-zinc-800 bg-[#0c0d10]">
+                {altResults.map((alt) => (
+                  <div
+                    key={`${alt.source}:${alt.externalId}`}
+                    className="flex items-center justify-between gap-2 px-3 py-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-medium text-zinc-100">{alt.title}</div>
+                      <div className="truncate text-[11px] text-zinc-400">
+                        {alt.artist} • <span className="uppercase">{alt.source}</span>
+                        {alt.durationMs ? ` • ${formatTimestamp(alt.durationMs)}` : ''}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleSaveAndPlayAlternative(alt)}
+                      className="inline-flex shrink-0 items-center gap-1 rounded bg-blue-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-blue-500 disabled:opacity-50"
+                    >
+                      <Play className="h-3 w-3 fill-current" />
+                      Salvar e Tocar
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -1839,6 +1964,7 @@ export function LibraryWorkspace({
                         <button
                           type="button"
                           onClick={async () => {
+                            setAltQuery(pt.track.title);
                             try {
                               const res = await api.playLibraryTracks(guildId, {
                                 trackIds: selectedPlaylist.tracks.map((x) => x.track.id),
