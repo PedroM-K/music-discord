@@ -5,9 +5,10 @@ import { ApiBridge } from './apiBridge.js';
 import { GuildPlayer } from './audio/guildPlayer.js';
 import { slashCommandDefinitions } from './commands/definitions.js';
 import { handleSlashCommand } from './commands/handler.js';
-import { loadBotConfig } from './config.js';
+import { assertProductionBotConfig, loadBotConfig } from './config.js';
 
 const config = loadBotConfig();
+assertProductionBotConfig(config);
 const startedAt = Date.now();
 const getUptimeMs = () => Date.now() - startedAt;
 
@@ -23,15 +24,29 @@ const client = new Client({
 });
 
 const players = new Map<string, GuildPlayer>();
+const initialSnapshotHandled = new Set<string>();
 
 const apiBridge = new ApiBridge(config, {
   getGuildIds: () => Array.from(client.guilds.cache.keys()),
   getUptimeMs,
-  onGuildSnapshot: async (guildId, queue, settings, currentTrack) => {
+  onGuildSnapshot: async (guildId, queue, settings, currentTrack, voiceChannelId) => {
     const guild = client.guilds.cache.get(guildId);
     if (!guild) return;
     const player = getOrCreatePlayer(guildId);
     player.applySnapshot(queue, settings, currentTrack);
+    if (!initialSnapshotHandled.has(guildId)) {
+      initialSnapshotHandled.add(guildId);
+      if (
+        voiceChannelId &&
+        settings.stay247 &&
+        settings.recoverQueueOnRestart &&
+        !player.isConnected()
+      ) {
+        player.joinChannel(voiceChannelId).catch((err) => {
+          console.warn(`[Bot:${guildId}] Falha ao reconectar no canal 24/7:`, err);
+        });
+      }
+    }
   },
   onCommand: async (command: BotCommand) => {
     try {

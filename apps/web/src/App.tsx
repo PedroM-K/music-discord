@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   AudioLines,
+  Bot,
+  ExternalLink,
   Library,
   LogOut,
   Pause,
   Play,
   PlusCircle,
+  RefreshCw,
   Settings,
   SkipForward,
   Sliders,
@@ -20,9 +23,24 @@ import { useGuildSocket } from './lib/useGuildSocket';
 
 type Tab = 'library' | 'add' | 'settings';
 
+function buildGuildInviteHref(baseUrl: string | null, guildId?: string | null): string | null {
+  if (!baseUrl) return null;
+  try {
+    const parsed = new URL(baseUrl);
+    if (guildId) {
+      parsed.searchParams.set('guild_id', guildId);
+    }
+    return parsed.toString();
+  } catch {
+    return baseUrl;
+  }
+}
+
 export function App() {
   const [authChecked, setAuthChecked] = useState(false);
   const [oauthConfigured, setOauthConfigured] = useState(true);
+  const [botInviteUrl, setBotInviteUrl] = useState<string | null>(null);
+  const [refreshingSession, setRefreshingSession] = useState(false);
   const [user, setUser] = useState<UserSession | null>(null);
   const [selectedGuildId, setSelectedGuildId] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('library');
@@ -39,21 +57,30 @@ export function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  useEffect(() => {
-    api
-      .getMe()
-      .then((res) => {
-        setOauthConfigured(res.oauthConfigured);
-        if (res.authenticated && res.user) {
-          setUser(res.user);
-          const preferred =
-            res.user.guilds.find((g) => g.botPresent)?.id ?? res.user.guilds[0]?.id ?? null;
-          setSelectedGuildId(preferred);
-        }
-      })
-      .catch(() => {})
-      .finally(() => setAuthChecked(true));
+  const refreshSession = useCallback(async () => {
+    setRefreshingSession(true);
+    try {
+      const res = await api.getMe();
+      setOauthConfigured(res.oauthConfigured);
+      setBotInviteUrl(res.botInviteUrl ?? null);
+      if (res.authenticated && res.user) {
+        setUser(res.user);
+        setSelectedGuildId((prev) => {
+          if (prev && res.user?.guilds.some((g) => g.id === prev)) return prev;
+          return res.user?.guilds.find((g) => g.botPresent)?.id ?? res.user?.guilds[0]?.id ?? null;
+        });
+      }
+    } catch {
+      // ignore network error during refresh
+    } finally {
+      setAuthChecked(true);
+      setRefreshingSession(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void refreshSession();
+  }, [refreshSession]);
 
   const { state, setState, wsConnected, displayPositionMs } = useGuildSocket(selectedGuildId);
 
@@ -143,6 +170,13 @@ export function App() {
     { id: 'settings', label: 'Configurações', icon: Settings },
   ];
 
+  const selectedGuild = user.guilds.find((g) => g.id === selectedGuildId) ?? null;
+  const botPresent = Boolean(selectedGuild?.botPresent || state?.botOnline);
+  const selectedGuildInviteHref = buildGuildInviteHref(
+    botInviteUrl,
+    selectedGuild && !botPresent ? selectedGuild.id : null
+  );
+
   return (
     <div className="min-h-screen bg-[#0c0d10] text-zinc-100 flex flex-col md:flex-row">
       {/* Sidebar */}
@@ -186,6 +220,18 @@ export function App() {
               </option>
             ))}
           </select>
+
+          {selectedGuildInviteHref && (
+            <a
+              href={selectedGuildInviteHref}
+              target="_blank"
+              rel="noreferrer"
+              className="flex w-full items-center justify-center gap-1.5 rounded border border-zinc-700 bg-[#0c0d10] px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 hover:border-blue-500/60 hover:text-blue-300 transition-colors"
+            >
+              <ExternalLink className="h-3 w-3" />
+              <span>{botPresent ? 'Adicionar em outro servidor' : 'Convidar Bot para este servidor'}</span>
+            </a>
+          )}
 
           {state && state.botOnline && (
             <div className="space-y-2 pt-1">
@@ -299,7 +345,45 @@ export function App() {
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0 pb-20">
-        <main className="flex-1 mx-auto w-full max-w-6xl p-4 sm:p-6">
+        <main className="flex-1 mx-auto w-full max-w-6xl p-4 sm:p-6 space-y-4">
+          {selectedGuild && !botPresent && (
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-lg border border-amber-800/60 bg-amber-950/30 p-4 text-xs">
+              <div className="flex items-start gap-2.5">
+                <Bot className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
+                <div>
+                  <div className="font-medium text-amber-200">
+                    O bot ainda não está no servidor {selectedGuild.name}
+                  </div>
+                  <div className="text-amber-200/80 mt-0.5">
+                    Convide o bot para esse servidor para liberar a lista de canais de voz e tocar músicas em tempo real.
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {selectedGuildInviteHref && (
+                  <a
+                    href={selectedGuildInviteHref}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded bg-blue-600 px-3 py-1.5 font-medium text-white hover:bg-blue-500"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    Convidar Bot
+                  </a>
+                )}
+                <button
+                  type="button"
+                  disabled={refreshingSession}
+                  onClick={() => void refreshSession()}
+                  className="inline-flex items-center gap-1.5 rounded border border-zinc-700 bg-[#0c0d10] px-2.5 py-1.5 text-zinc-200 hover:bg-zinc-800 disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${refreshingSession ? 'animate-spin' : ''}`} />
+                  Atualizar
+                </button>
+              </div>
+            </div>
+          )}
+
           {!selectedGuildId || !state ? (
             <div className="rounded-lg border border-zinc-800 bg-[#13151a] p-10 text-center text-sm text-zinc-500">
               Carregando estado do servidor...

@@ -598,6 +598,7 @@ export class RealtimeHub {
       queue,
       settings,
       currentTrack,
+      voiceChannelId: snapshot?.voiceChannelId ?? null,
       revision: this.revisions.get(guildId) ?? snapshot?.revision ?? 0,
     });
   }

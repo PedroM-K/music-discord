@@ -163,6 +163,10 @@ export class GuildPlayer {
     }
   }
 
+  public isConnected(): boolean {
+    return Boolean(this.connectedChannelId);
+  }
+
   public getAvailableVoiceChannels(): VoiceChannelSummary[] {
     return this.guild.channels.cache
       .filter((c) => c.type === ChannelType.GuildVoice || c.type === ChannelType.GuildStageVoice)

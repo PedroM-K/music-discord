@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import type { UserSession } from '@music-discord/shared';
 import { createAppContext, type AppContext } from '../src/app.js';
-import type { ApiConfig } from '../src/config.js';
+import { assertProductionConfig, type ApiConfig } from '../src/config.js';
+import { buildYtdlpArgs } from '../src/providers/ytdlpHelper.js';
 import { SESSION_COOKIE_NAME, createSessionToken } from '../src/security/auth.js';
 
 function makeTestConfig(tmpDir: string): ApiConfig {
@@ -34,6 +35,8 @@ function makeTestConfig(tmpDir: string): ApiConfig {
     spotifyClientSecret: '',
     youtubeApiKey: '',
     ytdlpPath: '',
+    ytdlpCookiesPath: '',
+    ytdlpCookiesB64: '',
     soundcloudClientId: '',
     rateLimitWindowMs: 60000,
     rateLimitMaxRequests: 200,
@@ -363,5 +366,28 @@ describe('Music Discord API integration', () => {
 
     botWs.close();
     clientWs.close();
+  });
+
+  it('builds bot invite URLs, production validation guards, and yt-dlp cloud flags', async () => {
+    const inviteRes = await request(ctx.app).get('/api/auth/invite-url?guildId=123456');
+    expect(inviteRes.status).toBe(200);
+    expect(inviteRes.body.url).toContain('client_id=test-client');
+    expect(inviteRes.body.url).toContain('guild_id=123456');
+
+    expect(() =>
+      assertProductionConfig({
+        ...config,
+        nodeEnv: 'production',
+        sessionSecret: 'dev-only-insecure-session-secret-change-in-production',
+      })
+    ).toThrow(/SESSION_SECRET/);
+
+    const cookieB64 = Buffer.from('# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tTEST\t1\n').toString('base64');
+    const args = buildYtdlpArgs(['-j', 'https://youtube.com/watch?v=dQw4w9WgXcQ'], {
+      cookiesB64: cookieB64,
+    });
+    expect(args).toContain('--js-runtimes');
+    expect(args).toContain('node');
+    expect(args).toContain('--cookies');
   });
 });

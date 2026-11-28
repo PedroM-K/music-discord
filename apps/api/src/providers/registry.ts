@@ -11,10 +11,14 @@ export class ProviderRegistry {
   private readonly providers: MusicProvider[];
 
   constructor(config: ApiConfig) {
+    const ytdlpOptions = {
+      cookiesPath: config.ytdlpCookiesPath,
+      cookiesB64: config.ytdlpCookiesB64,
+    };
     this.providers = [
-      new YouTubeProvider(config.youtubeApiKey, config.ytdlpPath),
+      new YouTubeProvider(config.youtubeApiKey, config.ytdlpPath, ytdlpOptions),
       new AudiusProvider(),
-      new SoundCloudProvider(config.soundcloudClientId, config.ytdlpPath),
+      new SoundCloudProvider(config.soundcloudClientId, config.ytdlpPath, ytdlpOptions),
       new SpotifyProvider(config.spotifyClientId, config.spotifyClientSecret),
       new DirectUrlProvider(),
     ];

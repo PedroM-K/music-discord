@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { MusicSource, ProviderResolveResult, ProviderSearchResult } from '@music-discord/shared';
 import type { MusicProvider } from './types.js';
+import { buildYtdlpArgs, type YtdlpOptions } from './ytdlpHelper.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -28,10 +29,12 @@ export class YouTubeProvider implements MusicProvider {
 
   private readonly apiKey: string;
   private readonly ytdlpPath: string;
+  private readonly ytdlpOptions?: YtdlpOptions;
 
-  constructor(apiKey: string, ytdlpPath: string) {
+  constructor(apiKey: string, ytdlpPath: string, ytdlpOptions?: YtdlpOptions) {
     this.apiKey = apiKey;
     this.ytdlpPath = ytdlpPath;
+    this.ytdlpOptions = ytdlpOptions;
     this.supportsSearch = Boolean(apiKey || ytdlpPath);
     this.supportsDirectPlayback = Boolean(ytdlpPath);
   }
@@ -106,13 +109,16 @@ export class YouTubeProvider implements MusicProvider {
 
     const { stdout } = await execFileAsync(
       this.ytdlpPath,
-      [
-        '--flat-playlist',
-        '--dump-single-json',
-        '--no-warnings',
-        '--skip-download',
-        `ytsearch${limit}:${query}`,
-      ],
+      buildYtdlpArgs(
+        [
+          '--flat-playlist',
+          '--dump-single-json',
+          '--no-warnings',
+          '--skip-download',
+          `ytsearch${limit}:${query}`,
+        ],
+        this.ytdlpOptions
+      ),
       { timeout: 15000, maxBuffer: 5 * 1024 * 1024 }
     );
 
@@ -176,7 +182,10 @@ export class YouTubeProvider implements MusicProvider {
       try {
         const { stdout } = await execFileAsync(
           this.ytdlpPath,
-          ['-j', '--no-playlist', '--no-warnings', '-f', 'bestaudio/best', rawUrl],
+          buildYtdlpArgs(
+            ['-j', '--no-playlist', '--no-warnings', '-f', 'bestaudio/best', rawUrl],
+            this.ytdlpOptions
+          ),
           { timeout: 20000, maxBuffer: 5 * 1024 * 1024 }
         );
         const info = JSON.parse(stdout) as {

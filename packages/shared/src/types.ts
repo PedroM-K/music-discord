@@ -308,6 +308,7 @@ export type WsBotOutboundMessage =
       queue: QueueItem[];
       settings: GuildSettings;
       currentTrack: QueueItem | null;
+      voiceChannelId?: string | null;
       revision: number;
     };
 

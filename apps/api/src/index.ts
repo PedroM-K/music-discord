@@ -1,7 +1,8 @@
-import { loadConfig } from './config.js';
+import { assertProductionConfig, loadConfig } from './config.js';
 import { createAppContext } from './app.js';
 
 const config = loadConfig();
+assertProductionConfig(config);
 const ctx = createAppContext(config);
 
 ctx.server.listen(config.port, () => {

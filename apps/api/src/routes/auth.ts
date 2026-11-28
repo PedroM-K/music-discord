@@ -13,8 +13,30 @@ import {
   type DiscordUserRaw,
 } from '../security/auth.js';
 
+const DEFAULT_BOT_PERMISSIONS = '36703232';
+
+/**
+ * Builds the Discord OAuth2 URL to invite the bot to a server with voice and command permissions.
+ */
+export function buildBotInviteUrl(clientId: string, guildId?: string): string | null {
+  if (!clientId) return null;
+  const inviteUrl = new URL('https://discord.com/oauth2/authorize');
+  inviteUrl.searchParams.set('client_id', clientId);
+  inviteUrl.searchParams.set('permissions', DEFAULT_BOT_PERMISSIONS);
+  inviteUrl.searchParams.set('scope', 'bot applications.commands');
+  if (guildId) {
+    inviteUrl.searchParams.set('guild_id', guildId);
+  }
+  return inviteUrl.toString();
+}
+
 export function createAuthRouter(config: ApiConfig, hub: RealtimeHub): Router {
   const router = Router();
+
+  router.get('/invite-url', (req, res) => {
+    const guildId = typeof req.query.guildId === 'string' ? req.query.guildId.trim() : undefined;
+    res.json({ url: buildBotInviteUrl(config.discordClientId, guildId || undefined) });
+  });
 
   router.get('/discord/login', (_req, res) => {
     if (!config.discordClientId || !config.discordClientSecret) {
@@ -26,10 +48,11 @@ export function createAuthRouter(config: ApiConfig, hub: RealtimeHub): Router {
     }
 
     const state = crypto.randomBytes(24).toString('hex');
+    const useSecureCookie = config.appUrl.startsWith('https://');
     res.cookie(OAUTH_STATE_COOKIE_NAME, state, {
       httpOnly: true,
       sameSite: 'lax',
-      secure: config.nodeEnv === 'production',
+      secure: useSecureCookie,
       maxAge: 10 * 60 * 1000,
     });
 
@@ -111,7 +134,7 @@ export function createAuthRouter(config: ApiConfig, hub: RealtimeHub): Router {
       res.cookie(SESSION_COOKIE_NAME, jwt, {
         httpOnly: true,
         sameSite: 'lax',
-        secure: config.nodeEnv === 'production',
+        secure: config.appUrl.startsWith('https://'),
         maxAge: 7 * 24 * 60 * 60 * 1000,
       });
 
@@ -122,10 +145,12 @@ export function createAuthRouter(config: ApiConfig, hub: RealtimeHub): Router {
   });
 
   router.get('/me', (req: AuthenticatedRequest, res) => {
+    const botInviteUrl = buildBotInviteUrl(config.discordClientId);
     if (!req.userSession) {
       res.status(401).json({
         authenticated: false,
         oauthConfigured: Boolean(config.discordClientId && config.discordClientSecret),
+        botInviteUrl,
       });
       return;
     }
@@ -139,6 +164,7 @@ export function createAuthRouter(config: ApiConfig, hub: RealtimeHub): Router {
     res.json({
       authenticated: true,
       oauthConfigured: Boolean(config.discordClientId && config.discordClientSecret),
+      botInviteUrl,
       user: {
         ...req.userSession,
         guilds,

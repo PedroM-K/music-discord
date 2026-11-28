@@ -8,9 +8,14 @@ services:
     env_file:
       - .env
     environment:
+      - NODE_ENV=production
       - PORT=4000
+      - YTDLP_PATH=/usr/local/bin/yt-dlp
+      - FFPROBE_PATH=ffprobe
+    expose:
+      - "4000"
     ports:
-      - "4000:4000"
+      - "127.0.0.1:4000:4000"
     volumes:
       - api_data:/app/apps/api/data
       - api_uploads:/app/apps/api/uploads
@@ -22,16 +27,38 @@ services:
     container_name: music-discord-bot
     restart: unless-stopped
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     env_file:
       - .env
     environment:
+      - NODE_ENV=production
+      - FFMPEG_PATH=ffmpeg
       - BOT_API_WS_URL=ws://api:4000/ws/bot
       - BOT_API_HTTP_URL=http://api:4000
       - BOT_HEALTH_PORT=4001
     ports:
-      - "4001:4001"
+      - "127.0.0.1:4001:4001"
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: music-discord-caddy
+    restart: unless-stopped
+    depends_on:
+      - api
+    env_file:
+      - .env
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
 
 volumes:
   api_data:
   api_uploads:
+  caddy_data:
+  caddy_config:

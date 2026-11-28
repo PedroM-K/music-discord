@@ -17,8 +17,9 @@ Por isso, plataformas puramente serverless (Vercel Functions, Cloudflare Workers
 
 1. **Banco de Dados e Storage:** Supabase (PostgreSQL + Storage privado `audio-tracks`).
 2. **Painel Web (`apps/web`):**
-   - Pode ser servido diretamente pelo container da API (`Dockerfile.api` já compila e serve `apps/web/dist`) **ou** publicado separadamente na Vercel/Cloudflare Pages apontando `VITE_API_URL` e `VITE_WS_URL` para a URL HTTPS/WSS da API.
-3. **API (`apps/api`) + Bot (`apps/bot`):**
-   - Em **VPS**: execute `docker compose up -d --build` (reinício automático com `restart: unless-stopped`).
-   - No **Railway**: crie 2 serviços a partir do mesmo repositório (`Dockerfile.api` e `Dockerfile.bot`), ligando `BOT_API_WS_URL` ao domínio interno da API.
-   - No **Render**: importe o `render.yaml` usando plano `starter` ou superior para ambos os serviços.
+   - Servido diretamente pelo container da API (`Dockerfile.api` já compila e serve `apps/web/dist`) atrás do **Caddy** (`Caddyfile` + `docker-compose.yml`) para ter HTTPS automático no mesmo domínio, **ou** publicado separadamente na Vercel/Cloudflare Pages apontando `VITE_API_URL` e `VITE_WS_URL` para a URL HTTPS/WSS da API.
+3. **API (`apps/api`) + Bot (`apps/bot`) + HTTPS (`caddy`):**
+   - **Oracle Cloud Always Free (100% grátis permanente, passo a passo completo):** siga o guia [docs/ORACLE_CLOUD.md](./ORACLE_CLOUD.md).
+   - **Outras VPS:** execute `docker compose up -d --build` (reinício automático com `restart: unless-stopped` e proxy HTTPS automático via `APP_DOMAIN`).
+   - **Railway:** crie 2 serviços a partir do mesmo repositório (`Dockerfile.api` e `Dockerfile.bot`), ligando `BOT_API_WS_URL` ao domínio interno da API.
+   - **Render:** importe o `render.yaml` usando plano `starter` ou superior para ambos os serviços.

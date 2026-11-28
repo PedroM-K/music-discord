@@ -38,6 +38,7 @@ export const api = {
   getMe: async (): Promise<{
     authenticated: boolean;
     oauthConfigured: boolean;
+    botInviteUrl?: string | null;
     user?: UserSession;
   }> => {
     const res = await fetch(`${API_BASE}/api/auth/me`, { credentials: 'include' });

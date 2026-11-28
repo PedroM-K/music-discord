@@ -30,9 +30,55 @@ export interface ApiConfig {
   spotifyClientSecret: string;
   youtubeApiKey: string;
   ytdlpPath: string;
+  ytdlpCookiesPath: string;
+  ytdlpCookiesB64: string;
   soundcloudClientId: string;
   rateLimitWindowMs: number;
   rateLimitMaxRequests: number;
+}
+
+const INSECURE_DEFAULTS = [
+  'dev-only-insecure',
+  'change-this-',
+];
+
+function isWeakSecret(secret: string): boolean {
+  return (
+    !secret ||
+    secret.length < 16 ||
+    INSECURE_DEFAULTS.some((prefix) => secret.startsWith(prefix))
+  );
+}
+
+/**
+ * Fails fast on startup when NODE_ENV=production and required secrets/URLs
+ * are missing or left on insecure development placeholders.
+ */
+export function assertProductionConfig(config: ApiConfig): void {
+  if (config.nodeEnv !== 'production') return;
+
+  const errors: string[] = [];
+  if (isWeakSecret(config.sessionSecret)) {
+    errors.push('SESSION_SECRET deve ser uma string aleatória com pelo menos 16 caracteres.');
+  }
+  if (isWeakSecret(config.botInternalSecret)) {
+    errors.push('BOT_INTERNAL_SECRET deve ser uma string aleatória com pelo menos 16 caracteres.');
+  }
+  if (!config.discordBotToken) errors.push('DISCORD_BOT_TOKEN não configurado.');
+  if (!config.discordClientId) errors.push('DISCORD_CLIENT_ID não configurado.');
+  if (!config.discordClientSecret) errors.push('DISCORD_CLIENT_SECRET não configurado.');
+  if (!config.discordRedirectUri) errors.push('DISCORD_REDIRECT_URI não configurado.');
+  if (!config.appUrl || !/^https?:\/\//i.test(config.appUrl)) {
+    errors.push('APP_URL deve começar com https:// ou http://.');
+  }
+  if (config.storageDriver === 'supabase') {
+    if (!config.supabaseUrl) errors.push('SUPABASE_URL não configurado.');
+    if (!config.supabaseServiceRoleKey) errors.push('SUPABASE_SERVICE_ROLE_KEY não configurado.');
+  }
+
+  if (errors.length > 0) {
+    throw new Error(`[API] Configuração de produção inválida:\n- ${errors.join('\n- ')}`);
+  }
 }
 
 export function loadConfig(): ApiConfig {
@@ -67,6 +113,8 @@ export function loadConfig(): ApiConfig {
     spotifyClientSecret: process.env.SPOTIFY_CLIENT_SECRET ?? '',
     youtubeApiKey: process.env.YOUTUBE_API_KEY ?? '',
     ytdlpPath: process.env.YTDLP_PATH ?? '',
+    ytdlpCookiesPath: process.env.YTDLP_COOKIES_PATH ?? '',
+    ytdlpCookiesB64: process.env.YTDLP_COOKIES_B64 ?? '',
     soundcloudClientId: process.env.SOUNDCLOUD_CLIENT_ID ?? '',
     rateLimitWindowMs: Number(process.env.RATE_LIMIT_WINDOW_MS ?? 60000),
     rateLimitMaxRequests: Number(process.env.RATE_LIMIT_MAX_REQUESTS ?? 120),

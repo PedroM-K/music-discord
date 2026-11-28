@@ -5,6 +5,7 @@ dotenv.config({ path: path.resolve(process.cwd(), '.env') });
 dotenv.config({ path: path.resolve(process.cwd(), '../../.env') });
 
 export interface BotConfig {
+  nodeEnv: string;
   discordBotToken: string;
   discordClientId: string;
   discordDevGuildId: string;
@@ -16,8 +17,32 @@ export interface BotConfig {
   defaultInactivityTimeoutMs: number;
 }
 
+const INSECURE_DEFAULTS = ['dev-only-insecure', 'change-this-'];
+
+/**
+ * Fails fast on startup when NODE_ENV=production and bot secrets/credentials are missing.
+ */
+export function assertProductionBotConfig(config: BotConfig): void {
+  if (config.nodeEnv !== 'production') return;
+
+  const errors: string[] = [];
+  if (!config.discordBotToken) errors.push('DISCORD_BOT_TOKEN não configurado.');
+  if (
+    !config.botInternalSecret ||
+    config.botInternalSecret.length < 16 ||
+    INSECURE_DEFAULTS.some((p) => config.botInternalSecret.startsWith(p))
+  ) {
+    errors.push('BOT_INTERNAL_SECRET deve ser uma string aleatória com pelo menos 16 caracteres.');
+  }
+
+  if (errors.length > 0) {
+    throw new Error(`[Bot] Configuração de produção inválida:\n- ${errors.join('\n- ')}`);
+  }
+}
+
 export function loadBotConfig(): BotConfig {
   return {
+    nodeEnv: process.env.NODE_ENV ?? 'development',
     discordBotToken: process.env.DISCORD_BOT_TOKEN ?? '',
     discordClientId: process.env.DISCORD_CLIENT_ID ?? '',
     discordDevGuildId: process.env.DISCORD_DEV_GUILD_ID ?? '',

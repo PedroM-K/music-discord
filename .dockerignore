@@ -1,0 +1,17 @@
+node_modules
+.git
+.github
+dist
+build
+.vite
+coverage
+.env
+.env.*
+!.env.example
+data
+uploads
+*.sqlite
+*.db
+*.log
+.vscode
+.idea

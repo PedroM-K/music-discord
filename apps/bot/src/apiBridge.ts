@@ -11,7 +11,13 @@ import type { BotConfig } from './config.js';
 export interface ApiBridgeHandlers {
   getGuildIds: () => string[];
   getUptimeMs: () => number;
-  onGuildSnapshot: (guildId: string, queue: QueueItem[], settings: GuildSettings, currentTrack: QueueItem | null) => Promise<void>;
+  onGuildSnapshot: (
+    guildId: string,
+    queue: QueueItem[],
+    settings: GuildSettings,
+    currentTrack: QueueItem | null,
+    voiceChannelId?: string | null
+  ) => Promise<void>;
   onCommand: (command: BotCommand) => Promise<{ ok: boolean; error?: string }>;
 }
 
@@ -84,7 +90,8 @@ export class ApiBridge {
             msg.guildId,
             msg.queue,
             msg.settings,
-            msg.currentTrack
+            msg.currentTrack,
+            msg.voiceChannelId
           );
         } else if (msg.type === 'api:command') {
           const res = await this.handlers.onCommand(msg.command);

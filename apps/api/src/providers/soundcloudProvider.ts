@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { ProviderResolveResult, ProviderSearchResult } from '@music-discord/shared';
 import type { MusicProvider } from './types.js';
+import { buildYtdlpArgs, type YtdlpOptions } from './ytdlpHelper.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -16,10 +17,12 @@ export class SoundCloudProvider implements MusicProvider {
 
   private readonly clientId: string;
   private readonly ytdlpPath: string;
+  private readonly ytdlpOptions?: YtdlpOptions;
 
-  constructor(clientId: string, ytdlpPath = '') {
+  constructor(clientId: string, ytdlpPath = '', ytdlpOptions?: YtdlpOptions) {
     this.clientId = clientId;
     this.ytdlpPath = ytdlpPath;
+    this.ytdlpOptions = ytdlpOptions;
     this.supportsSearch = Boolean(clientId || ytdlpPath);
     this.supportsDirectPlayback = Boolean(clientId || ytdlpPath);
   }
@@ -76,13 +79,16 @@ export class SoundCloudProvider implements MusicProvider {
 
     const { stdout } = await execFileAsync(
       this.ytdlpPath,
-      [
-        '--flat-playlist',
-        '--dump-single-json',
-        '--no-warnings',
-        '--skip-download',
-        `scsearch${limit}:${query}`,
-      ],
+      buildYtdlpArgs(
+        [
+          '--flat-playlist',
+          '--dump-single-json',
+          '--no-warnings',
+          '--skip-download',
+          `scsearch${limit}:${query}`,
+        ],
+        this.ytdlpOptions
+      ),
       { timeout: 15000, maxBuffer: 5 * 1024 * 1024 }
     );
 
@@ -198,7 +204,10 @@ export class SoundCloudProvider implements MusicProvider {
       try {
         const { stdout } = await execFileAsync(
           this.ytdlpPath,
-          ['-j', '--no-playlist', '--no-warnings', '-f', 'bestaudio/best', rawUrl],
+          buildYtdlpArgs(
+            ['-j', '--no-playlist', '--no-warnings', '-f', 'bestaudio/best', rawUrl],
+            this.ytdlpOptions
+          ),
           { timeout: 15000, maxBuffer: 5 * 1024 * 1024 }
         );
         const info = JSON.parse(stdout) as {

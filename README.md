@@ -18,7 +18,11 @@ music-discord/
 │   ├── config.toml
 │   └── migrations/0001_initial_schema.sql
 ├── docs/
-│   └── HOSTING.md  # Comparativo detalhado de VPS, Railway, Render e Fly.io
+│   ├── HOSTING.md       # Comparativo detalhado de VPS, Railway, Render e Fly.io
+│   └── ORACLE_CLOUD.md  # Passo a passo 24h grátis na Oracle Cloud Always Free
+├── deploy/
+│   └── oracle-setup.sh  # Instalador Docker + firewall + swap para VPS Ubuntu
+├── Caddyfile            # Proxy reverso HTTPS automático para produção
 ├── Dockerfile.api
 ├── Dockerfile.bot
 ├── docker-compose.yml
@@ -112,7 +116,7 @@ Acesse o painel em `http://localhost:5173`.
 
 ## 5. Como Conectar o Painel ao Bot e Publicar em Produção
 
-Consulte o guia completo em [docs/HOSTING.md](docs/HOSTING.md). Resumo:
+Consulte o guia completo em [docs/ORACLE_CLOUD.md](docs/ORACLE_CLOUD.md) (hospedagem 24h gratuita permanente) ou [docs/HOSTING.md](docs/HOSTING.md). Resumo:
 
 1. **Bot sempre online (`apps/bot`):** Hospede em **VPS (Docker)**, **Railway** ou **Render (plano pago Starter+ Worker)**, pois o bot precisa de processo contínuo 24/7 e conexões UDP de voz. Não use serviços que hibernam por inatividade.
 2. **API + Painel Web (`apps/api` + `apps/web`):**
